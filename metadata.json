@@ -1,0 +1,6 @@
+{
+  "name": "L'Écrin",
+  "description": "Plateforme luxe nocturne de gestion de chambres de passage avec Cloud Firestore hors-ligne, facturation électronique FNE (FCFA / TVA 18%), paiements Mobile Money, stocks multi-entrepôts, fidélisation et interface mobile personnel PWA.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

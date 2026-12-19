@@ -1,0 +1,335 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil utilisateur du personnel avec rôle d'accès (admin, manager, reception, housekeeping).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["super_admin", "gerant", "reception", "menage"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "active", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Données personnelles isolées (email, téléphone) d'un membre du personnel.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 180 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "Room": {
+      "title": "Room",
+      "description": "Chambre ou suite disponible pour séjours horaires, demi-nuit ou nuitée.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "number": { "type": "string", "maxLength": 16 },
+        "name": { "type": "string", "maxLength": 120 },
+        "wing": { "type": "string", "maxLength": 60 },
+        "floor": { "type": "number" },
+        "category": { "type": "string", "enum": ["Standard", "Supérieure", "Exécutive", "Suite Signature"] },
+        "status": { "type": "string", "enum": ["libre", "occupee", "a_nettoyer", "en_nettoyage", "maintenance", "reservee"] },
+        "rate1h": { "type": "number" },
+        "rate2h": { "type": "number" },
+        "rate3h": { "type": "number" },
+        "rate6h": { "type": "number" },
+        "rateHalfNight": { "type": "number" },
+        "rateFullNight": { "type": "number" },
+        "imageUrl": { "type": "string", "maxLength": 400 },
+        "amenities": { "type": "array", "description": "Liste bornée d'équipements (max 10)." },
+        "currentReservationId": { "type": "string", "maxLength": 128 },
+        "lastCleanedAt": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "number", "name", "wing", "floor", "category", "status", "rate1h", "rate2h", "rate3h", "rate6h", "rateHalfNight", "rateFullNight", "updatedAt"]
+    },
+    "Reservation": {
+      "title": "Reservation",
+      "description": "Séjour ou réservation temps réel sur une chambre de passage.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomNumber": { "type": "string", "maxLength": 16 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 140 },
+        "customerPhone": { "type": "string", "maxLength": 32 },
+        "packageType": { "type": "string", "enum": ["1h", "2h", "3h", "6h", "demi_nuit", "nuitee"] },
+        "checkInTime": { "type": "string", "maxLength": 64 },
+        "expectedCheckOutTime": { "type": "string", "maxLength": 64 },
+        "actualCheckOutTime": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["reservee", "en_cours", "terminee", "annulee"] },
+        "roomAmount": { "type": "number" },
+        "minibarTotal": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "pointsRedeemed": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["en_attente", "partiel", "paye"] },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "roomId", "roomNumber", "customerName", "packageType", "checkInTime", "expectedCheckOutTime", "status", "roomAmount", "minibarTotal", "discountAmount", "totalAmount", "paymentStatus", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Encaissement Mobile Money (Orange, Wave, MTN) ou espèces rattaché à une session de caisse.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reservationId": { "type": "string", "maxLength": 128 },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "sessionId": { "type": "string", "maxLength": 128 },
+        "method": { "type": "string", "enum": ["orange_money", "wave", "mtn_momo", "especes", "mixte"] },
+        "amount": { "type": "number" },
+        "cashReceived": { "type": "number" },
+        "changeGiven": { "type": "number" },
+        "operatorReference": { "type": "string", "maxLength": 100 },
+        "cashierName": { "type": "string", "maxLength": 120 },
+        "paidAt": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "method", "amount", "paidAt", "createdBy", "createdAt"]
+    },
+    "CashSession": {
+      "title": "CashSession",
+      "description": "Session d'ouverture et de clôture de caisse journalière.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "openedBy": { "type": "string", "maxLength": 128 },
+        "openedByName": { "type": "string", "maxLength": 120 },
+        "openedAt": { "type": "string", "maxLength": 64 },
+        "closedAt": { "type": "string", "maxLength": 64 },
+        "openingFloat": { "type": "number" },
+        "expectedCash": { "type": "number" },
+        "countedCash": { "type": "number" },
+        "mobileMoneyTotal": { "type": "number" },
+        "status": { "type": "string", "enum": ["ouverte", "cloturee"] },
+        "notes": { "type": "string", "maxLength": 400 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "openedBy", "openedByName", "openedAt", "openingFloat", "status", "updatedAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Facture normalisée électronique FNE (vente ou avoir) conforme aux mentions DGI Côte d'Ivoire.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fneNumber": { "type": "string", "maxLength": 64, "pattern": "^[0-9]{4}-[0-9]{6}-FNE(-AV)?$" },
+        "invoiceType": { "type": "string", "enum": ["vente", "avoir"] },
+        "originalInvoiceId": { "type": "string", "maxLength": 128 },
+        "reservationId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 140 },
+        "customerPhone": { "type": "string", "maxLength": 32 },
+        "customerNcc": { "type": "string", "maxLength": 16 },
+        "customerType": { "type": "string", "enum": ["B2C", "B2B"] },
+        "taxRate": { "type": "number" },
+        "amountHT": { "type": "number" },
+        "amountTVA": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "amountTTC": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "certificationStatus": { "type": "string", "enum": ["preparee_localement", "certifiee_dgi"] },
+        "qrPayload": { "type": "string", "maxLength": 500 },
+        "issuedAt": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fneNumber", "invoiceType", "customerName", "customerType", "taxRate", "amountHT", "amountTVA", "amountTTC", "certificationStatus", "qrPayload", "issuedAt", "createdBy", "createdAt"]
+    },
+    "InvoiceLine": {
+      "title": "InvoiceLine",
+      "description": "Ligne de facturation détaillée (sous-collection d'une facture FNE).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "description": { "type": "string", "maxLength": 200 },
+        "quantity": { "type": "number" },
+        "unitPriceHT": { "type": "number" },
+        "taxRate": { "type": "number" },
+        "totalHT": { "type": "number" },
+        "totalTTC": { "type": "number" }
+      },
+      "required": ["id", "description", "quantity", "unitPriceHT", "taxRate", "totalHT", "totalTTC"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Client inscrit au programme de fidélité L'Écrin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "maxLength": 140 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "email": { "type": "string", "maxLength": 180 },
+        "ncc": { "type": "string", "maxLength": 16 },
+        "tier": { "type": "string", "enum": ["Bronze", "Argent", "Or", "Noir"] },
+        "pointsBalance": { "type": "number" },
+        "totalSpentFCFA": { "type": "number" },
+        "visitsCount": { "type": "number" },
+        "lastVisitAt": { "type": "string", "maxLength": 64 },
+        "preferences": { "type": "string", "maxLength": 400 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fullName", "phone", "tier", "pointsBalance", "totalSpentFCFA", "visitsCount", "updatedAt"]
+    },
+    "Warehouse": {
+      "title": "Warehouse",
+      "description": "Entrepôt physique de stockage (Central, Bar & Minibar, Lingerie & Entretien).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "code": { "type": "string", "maxLength": 24 },
+        "location": { "type": "string", "maxLength": 120 },
+        "managerName": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "code", "updatedAt"]
+    },
+    "StockItem": {
+      "title": "StockItem",
+      "description": "Article suivi en stock dans un ou plusieurs entrepôts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sku": { "type": "string", "maxLength": 40 },
+        "name": { "type": "string", "maxLength": 140 },
+        "category": { "type": "string", "enum": ["Boissons", "Champagnes", "Snacks", "Lingerie", "Hygiène", "Entretien"] },
+        "unit": { "type": "string", "maxLength": 24 },
+        "warehouseId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "quantity": { "type": "number" },
+        "minThreshold": { "type": "number" },
+        "costPrice": { "type": "number" },
+        "salePrice": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sku", "name", "category", "unit", "warehouseId", "quantity", "minThreshold", "costPrice", "salePrice", "updatedAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Mouvement d'entrée, sortie, vente minibar ou transfert inter-entrepôts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemId": { "type": "string", "maxLength": 128 },
+        "itemName": { "type": "string", "maxLength": 140 },
+        "type": { "type": "string", "enum": ["entree", "sortie", "transfert", "vente_minibar"] },
+        "fromWarehouseId": { "type": "string", "maxLength": 64 },
+        "toWarehouseId": { "type": "string", "maxLength": 64 },
+        "quantity": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 240 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "itemId", "itemName", "type", "quantity", "createdBy", "createdAt"]
+    },
+    "StaffTask": {
+      "title": "StaffTask",
+      "description": "Tâche mobile assignée au personnel d'étage ou de maintenance.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomNumber": { "type": "string", "maxLength": 16 },
+        "taskType": { "type": "string", "enum": ["menage_express", "remise_etat", "maintenance", "reassort_minibar"] },
+        "priority": { "type": "string", "enum": ["normale", "haute", "urgente"] },
+        "status": { "type": "string", "enum": ["a_faire", "en_cours", "terminee"] },
+        "assignedToName": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "roomId", "roomNumber", "taskType", "priority", "status", "createdAt", "updatedAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Notification push automatisée ou alerte métier journalisée.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "channel": { "type": "string", "enum": ["push_client", "alerte_interne", "modele_sms"] },
+        "trigger": { "type": "string", "enum": ["check_in", "rappel_15min", "check_out", "fidelite", "alerte_stock", "manuel"] },
+        "recipientName": { "type": "string", "maxLength": 140 },
+        "recipientPhone": { "type": "string", "maxLength": 32 },
+        "title": { "type": "string", "maxLength": 160 },
+        "body": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["envoyee", "programmee", "lue"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "channel", "trigger", "title", "body", "status", "createdAt"]
+    },
+    "EstablishmentSettings": {
+      "title": "EstablishmentSettings",
+      "description": "Paramètres fiscaux FNE, établissement, barème de fidélité et compteur annuel.",
+      "type": "object",
+      "properties": {
+        "businessName": { "type": "string", "maxLength": 140 },
+        "address": { "type": "string", "maxLength": 240 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "ncc": { "type": "string", "maxLength": 20 },
+        "rccm": { "type": "string", "maxLength": 60 },
+        "taxRegime": { "type": "string", "enum": ["RNI", "RSI", "RME"] },
+        "taxOffice": { "type": "string", "maxLength": 120 },
+        "tvaRate": { "type": "number" },
+        "fneSequenceYear": { "type": "number" },
+        "fneNextSequence": { "type": "number" },
+        "pointsPer1000FCFA": { "type": "number" },
+        "fcfaPerPoint": { "type": "number" },
+        "autoPushCheckIn": { "type": "boolean" },
+        "autoPushReminder": { "type": "boolean" },
+        "autoPushCheckOut": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessName", "ncc", "taxRegime", "tvaRate", "fneSequenceYear", "fneNextSequence", "pointsPer1000FCFA", "fcfaPerPoint", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Journal immuable des actions administratives et financières.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "maxLength": 100 },
+        "target": { "type": "string", "maxLength": 160 },
+        "details": { "type": "string", "maxLength": 400 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "action", "target", "actorUid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": "UserProfile", "description": "Profils et rôles RBAC du personnel." },
+    "/users/{userId}/private/{docId}": { "schema": "UserPrivateInfo", "description": "Coordonnées privées (PII) isolées du personnel." },
+    "/rooms/{roomId}": { "schema": "Room", "description": "Inventaire des chambres et statuts en temps réel." },
+    "/reservations/{reservationId}": { "schema": "Reservation", "description": "Réservations et séjours horaires en cours ou passés." },
+    "/payments/{paymentId}": { "schema": "Payment", "description": "Paiements Mobile Money et espèces." },
+    "/cashSessions/{sessionId}": { "schema": "CashSession", "description": "Sessions d'ouverture et de clôture de caisse." },
+    "/invoices/{invoiceId}": { "schema": "Invoice", "description": "Factures électroniques normalisées FNE (ventes et avoirs)." },
+    "/invoices/{invoiceId}/lines/{lineId}": { "schema": "InvoiceLine", "description": "Lignes détaillées d'une facture FNE." },
+    "/customers/{customerId}": { "schema": "Customer", "description": "Clients inscrits et solde de points fidélité." },
+    "/warehouses/{warehouseId}": { "schema": "Warehouse", "description": "Entrepôts physiques." },
+    "/stockItems/{itemId}": { "schema": "StockItem", "description": "Articles en stock par entrepôt." },
+    "/stockMovements/{movementId}": { "schema": "StockMovement", "description": "Historique des mouvements de stock." },
+    "/staffTasks/{taskId}": { "schema": "StaffTask", "description": "Tâches mobiles du personnel d'étage." },
+    "/notifications/{notificationId}": { "schema": "AppNotification", "description": "Centre de notifications push clients et internes." },
+    "/settings/{settingId}": { "schema": "EstablishmentSettings", "description": "Paramètres globaux de l'établissement et compteurs FNE." },
+    "/auditLogs/{logId}": { "schema": "AuditLog", "description": "Journal d'audit des actions sensibles." }
+  }
+}
