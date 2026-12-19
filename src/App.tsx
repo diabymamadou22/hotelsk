@@ -21,7 +21,7 @@ import { StaffMobileView } from './components/views/StaffMobileView';
 import { AdminView } from './components/views/AdminView';
 
 function AppRouter() {
-  const { authReady, user, route, isManager, profile } = useApp();
+  const { authReady, isAuthenticated, isLocked, route, isManager, profile } = useApp();
 
   if (!authReady) {
     return (
@@ -32,7 +32,7 @@ function AppRouter() {
     );
   }
 
-  if (!user) {
+  if (!isAuthenticated || isLocked) {
     return <AuthGate />;
   }
 

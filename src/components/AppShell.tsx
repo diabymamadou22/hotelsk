@@ -8,6 +8,7 @@ import {
   Crown,
   FileText,
   LayoutDashboard,
+  Lock,
   LogOut,
   Menu,
   Plus,
@@ -56,7 +57,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     route,
     setRoute,
     profile,
+    user,
+    isPinSession,
     isManager,
+    lockApp,
     logout,
     isOnline,
     hasPendingWrites,
@@ -85,6 +89,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   const renderSyncLabel = () => {
+    if (isPinSession && !user) {
+      return (
+        <span className="inline-flex items-center gap-1.5 text-xs text-[#D4AF6A] whitespace-nowrap shrink-0">
+          <Lock className="w-3.5 h-3.5" />
+          <span>Mode PIN local</span>
+        </span>
+      );
+    }
     if (!isOnline) {
       return (
         <span className="inline-flex items-center gap-1.5 text-xs text-[#D99B43] whitespace-nowrap shrink-0">
@@ -192,15 +204,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {profile?.role ? ROLE_LABELS[profile.role] : 'Utilisateur'}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={logout}
-            className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-[#A6A095] hover:text-[#F5F2EB] hover:bg-white/6 transition-colors shrink-0"
-            title="Déconnexion"
-            aria-label="Déconnexion"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={lockApp}
+              className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-[#A6A095] hover:text-[#D4AF6A] hover:bg-white/6 transition-colors"
+              title="Verrouiller (Code PIN)"
+              aria-label="Verrouiller avec code PIN"
+            >
+              <Lock className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={logout}
+              className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-[#A6A095] hover:text-[#F5F2EB] hover:bg-white/6 transition-colors"
+              title="Déconnexion"
+              aria-label="Déconnexion"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </div>
     </div>

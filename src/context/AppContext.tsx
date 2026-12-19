@@ -30,7 +30,23 @@ import {
   safeId,
   sanitizeStr,
 } from '../lib/format';
-import { DEFAULT_SETTINGS, seedStarterEstablishment } from '../lib/seedData';
+import { DEFAULT_SETTINGS, buildStarterLocalData, seedStarterEstablishment } from '../lib/seedData';
+import {
+  CustomGalleryImage,
+  createCustomImageEntry,
+  extractCustomImageId,
+  isCustomImageRef,
+  loadCustomGalleryImages,
+  removeCustomGalleryImage,
+} from '../lib/customGallery';
+import {
+  changePin,
+  getSessionPinUnlocked,
+  isPinLockEnabled,
+  setPinLockEnabled as persistPinLockEnabled,
+  setSessionPinUnlocked,
+  verifyPin,
+} from '../lib/pinAuth';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
 import {
   AppNotification,
@@ -96,9 +112,24 @@ interface AppContextValue {
   profile: UserProfile | null;
   isAdmin: boolean;
   isManager: boolean;
+  isAuthenticated: boolean;
+  isPinSession: boolean;
+  isLocked: boolean;
+  pinLockEnabled: boolean;
+  unlockWithPin: (pin: string) => Promise<boolean>;
+  lockApp: () => void;
+  updatePinCode: (currentPin: string, newPin: string) => Promise<{ ok: boolean; error?: string }>;
+  togglePinLockEnabled: (enabled: boolean) => void;
   signIn: () => Promise<void>;
   logout: () => Promise<void>;
   authError: string | null;
+
+  // Custom Suite Gallery (IndexedDB + Firestore-safe short refs)
+  customImages: CustomGalleryImage[];
+  uploadCustomImages: (files: FileList | File[], category?: string) => Promise<CustomGalleryImage[]>;
+  deleteCustomImage: (img: CustomGalleryImage) => Promise<void>;
+  resolveImageUrl: (url?: string) => string | undefined;
+  assignRoomImage: (room: Room, imageUrl: string) => Promise<void>;
 
   // Connectivity & offline sync
   isOnline: boolean;
@@ -199,6 +230,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [pinLockEnabled, setPinLockEnabledState] = useState<boolean>(() => isPinLockEnabled());
+  const [pinUnlocked, setPinUnlocked] = useState<boolean>(() => getSessionPinUnlocked());
+  const [isPinSession, setIsPinSession] = useState<boolean>(() => getSessionPinUnlocked());
+  const [customImages, setCustomImages] = useState<CustomGalleryImage[]>([]);
 
   const [route, setRoute] = useState<AppRoute>('dashboard');
   const [quickReserveOpen, setQuickReserveOpen] = useState(false);
@@ -282,6 +317,106 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => clearInterval(t);
   }, []);
 
+  // Load user-uploaded gallery images from IndexedDB
+  useEffect(() => {
+    let active = true;
+    loadCustomGalleryImages().then((imgs) => {
+      if (active) setCustomImages(imgs);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Hydrate local PIN-mode state when operating via PIN without Google sign-in
+  const loadLocalPinState = useCallback(() => {
+    try {
+      const raw = localStorage.getItem('lecrin_local_state_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        setRooms(parsed.rooms || []);
+        setReservations(parsed.reservations || []);
+        setPayments(parsed.payments || []);
+        setCashSessions(parsed.cashSessions || []);
+        setInvoices(parsed.invoices || []);
+        setCustomers(parsed.customers || []);
+        setWarehouses(parsed.warehouses || []);
+        setStockItems(parsed.stockItems || []);
+        setStockMovements(parsed.stockMovements || []);
+        setStaffTasks(parsed.staffTasks || []);
+        setNotifications(parsed.notifications || []);
+        setAuditLogs(parsed.auditLogs || []);
+        setSettings({ ...DEFAULT_SETTINGS, ...(parsed.settings || {}) });
+        setUsersList(parsed.usersList || [
+          { uid: 'pin-admin', displayName: 'Direction (PIN)', role: 'super_admin', active: true },
+        ]);
+        return;
+      }
+    } catch {
+      // Fallback to fresh starter data below
+    }
+    const starter = buildStarterLocalData('pin-admin', 'Direction (PIN)');
+    setRooms(starter.rooms);
+    setReservations(starter.reservations);
+    setPayments(starter.payments);
+    setCashSessions(starter.cashSessions);
+    setInvoices(starter.invoices);
+    setCustomers(starter.customers);
+    setWarehouses(starter.warehouses);
+    setStockItems(starter.stockItems);
+    setStockMovements([]);
+    setStaffTasks(starter.staffTasks);
+    setNotifications(starter.notifications);
+    setAuditLogs(starter.auditLogs);
+    setSettings(starter.settings);
+    setUsersList([{ uid: 'pin-admin', displayName: 'Direction (PIN)', role: 'super_admin', active: true }]);
+  }, []);
+
+  const persistLocalSnapshot = useCallback(
+    (overrides: Record<string, unknown> = {}) => {
+      if (user) return;
+      try {
+        const snapshot = {
+          rooms,
+          reservations,
+          payments,
+          cashSessions,
+          invoices,
+          customers,
+          warehouses,
+          stockItems,
+          stockMovements,
+          staffTasks,
+          notifications,
+          auditLogs,
+          settings,
+          usersList,
+          ...overrides,
+        };
+        localStorage.setItem('lecrin_local_state_v1', JSON.stringify(snapshot));
+      } catch {
+        // Ignore quota limits
+      }
+    },
+    [
+      user,
+      rooms,
+      reservations,
+      payments,
+      cashSessions,
+      invoices,
+      customers,
+      warehouses,
+      stockItems,
+      stockMovements,
+      staffTasks,
+      notifications,
+      auditLogs,
+      settings,
+      usersList,
+    ]
+  );
+
   // Auth readiness & bootstrap user profile
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
@@ -333,33 +468,47 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           });
         }
       } else {
-        setProfile(null);
-        setRooms([]);
-        setReservations([]);
-        setPayments([]);
-        setCashSessions([]);
-        setInvoices([]);
-        setCustomers([]);
-        setWarehouses([]);
-        setStockItems([]);
-        setStockMovements([]);
-        setStaffTasks([]);
-        setNotifications([]);
-        setUsersList([]);
-        setAuditLogs([]);
+        if (getSessionPinUnlocked()) {
+          setIsPinSession(true);
+          setPinUnlocked(true);
+          setProfile({
+            uid: 'pin-admin',
+            displayName: 'Direction (PIN)',
+            role: 'super_admin',
+            active: true,
+          });
+          loadLocalPinState();
+        } else {
+          setIsPinSession(false);
+          setProfile(null);
+          setRooms([]);
+          setReservations([]);
+          setPayments([]);
+          setCashSessions([]);
+          setInvoices([]);
+          setCustomers([]);
+          setWarehouses([]);
+          setStockItems([]);
+          setStockMovements([]);
+          setStaffTasks([]);
+          setNotifications([]);
+          setUsersList([]);
+          setAuditLogs([]);
+        }
       }
       setAuthReady(true);
     });
     return unsub;
-  }, []);
+  }, [loadLocalPinState]);
 
   const isAdmin = useMemo(() => {
+    if (isPinSession && !user) return true;
     if (!user) return false;
     if (user.emailVerified && user.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase()) {
       return true;
     }
     return profile?.role === 'super_admin';
-  }, [user, profile]);
+  }, [user, profile, isPinSession]);
 
   const isManager = useMemo(() => {
     return isAdmin || profile?.role === 'gerant';
@@ -368,6 +517,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const isReceptionOrHigher = useMemo(() => {
     return isManager || profile?.role === 'reception';
   }, [isManager, profile]);
+
+  const isAuthenticated = Boolean(user || isPinSession);
+  const isLocked = useMemo(() => {
+    if (user) {
+      return pinLockEnabled && !pinUnlocked;
+    }
+    return !isPinSession || !pinUnlocked;
+  }, [user, pinLockEnabled, pinUnlocked, isPinSession]);
 
   // Live Firestore subscriptions with bounded limits and offline metadata tracking
   const uid = user?.uid;
@@ -526,6 +683,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setAuthError(null);
     try {
       await signInWithPopup(auth, googleProvider);
+      setIsPinSession(false);
+      setPinUnlocked(true);
+      setSessionPinUnlocked(true);
       pushToast('Connexion réussie', "Bienvenue dans l'espace L'Écrin.", 'success');
     } catch (err) {
       console.error('Sign in failed:', err);
@@ -533,10 +693,128 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [pushToast]);
 
-  const logout = useCallback(async () => {
-    await signOut(auth);
-    pushToast('Déconnexion effectuée', undefined, 'gold');
+  const unlockWithPin = useCallback(
+    async (pin: string) => {
+      const ok = await verifyPin(pin);
+      if (!ok) return false;
+      setSessionPinUnlocked(true);
+      setPinUnlocked(true);
+      if (!user) {
+        setIsPinSession(true);
+        setProfile({
+          uid: 'pin-admin',
+          displayName: 'Direction (PIN)',
+          role: 'super_admin',
+          active: true,
+        });
+        loadLocalPinState();
+      }
+      pushToast('Accès déverrouillé', user ? 'Session synchronisée prête.' : 'Mode Code PIN actif.', 'success');
+      return true;
+    },
+    [user, loadLocalPinState, pushToast]
+  );
+
+  const lockApp = useCallback(() => {
+    setSessionPinUnlocked(false);
+    setPinUnlocked(false);
+    pushToast('Application verrouillée', 'Saisissez votre code PIN pour reprendre.', 'gold');
   }, [pushToast]);
+
+  const updatePinCode = useCallback(
+    async (currentPin: string, newPin: string) => {
+      const res = await changePin(currentPin, newPin);
+      if (res.ok) {
+        pushToast('Code PIN modifié', 'Votre nouveau code PIN est actif immédiatement.', 'success');
+      }
+      return res;
+    },
+    [pushToast]
+  );
+
+  const togglePinLockEnabled = useCallback(
+    (enabled: boolean) => {
+      persistPinLockEnabled(enabled);
+      setPinLockEnabledState(enabled);
+      pushToast(
+        enabled ? 'Verrouillage PIN activé' : 'Verrouillage PIN désactivé',
+        enabled
+          ? 'Le code PIN sera demandé à l’ouverture.'
+          : 'La connexion Google ouvrira directement l’espace.',
+        'gold'
+      );
+    },
+    [pushToast]
+  );
+
+  const logout = useCallback(async () => {
+    setSessionPinUnlocked(false);
+    setPinUnlocked(false);
+    setIsPinSession(false);
+    if (user) {
+      await signOut(auth);
+    } else {
+      setProfile(null);
+    }
+    pushToast('Déconnexion effectuée', undefined, 'gold');
+  }, [user, pushToast]);
+
+  const customImageMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const img of customImages) {
+      map.set(img.id, img.dataUrl);
+    }
+    return map;
+  }, [customImages]);
+
+  const resolveImageUrl = useCallback(
+    (url?: string): string | undefined => {
+      if (!url) return undefined;
+      if (isCustomImageRef(url)) {
+        return customImageMap.get(extractCustomImageId(url));
+      }
+      return url;
+    },
+    [customImageMap]
+  );
+
+  const uploadCustomImages = useCallback(
+    async (files: FileList | File[], category = 'Mes images') => {
+      const list = Array.from(files).filter((f) => f.type.startsWith('image/'));
+      if (list.length === 0) {
+        pushToast('Aucun fichier image valide', 'Sélectionnez des fichiers JPG, PNG ou WebP.', 'warning');
+        return [];
+      }
+      const created: CustomGalleryImage[] = [];
+      for (const file of list) {
+        try {
+          const entry = await createCustomImageEntry(file, undefined, category);
+          created.push(entry);
+        } catch {
+          pushToast('Erreur d’import', `Impossible de charger ${file.name}.`, 'error');
+        }
+      }
+      if (created.length > 0) {
+        setCustomImages((prev) => [...created, ...prev]);
+        pushToast(
+          created.length === 1 ? 'Image ajoutée à la galerie' : `${created.length} images ajoutées`,
+          'Vous pouvez maintenant les assigner à vos chambres.',
+          'success'
+        );
+      }
+      return created;
+    },
+    [pushToast]
+  );
+
+  const deleteCustomImage = useCallback(
+    async (img: CustomGalleryImage) => {
+      await removeCustomGalleryImage(img.id);
+      setCustomImages((prev) => prev.filter((item) => item.id !== img.id));
+      pushToast('Image supprimée', img.label, 'warning');
+    },
+    [pushToast]
+  );
 
   const writeAudit = useCallback(
     async (action: string, target: string, details?: string) => {
@@ -569,6 +847,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       body: string;
     }) => {
       const id = safeId('notif');
+      if (!user) {
+        const nextNotif: AppNotification = {
+          id,
+          channel: params.channel,
+          trigger: params.trigger,
+          ...(params.recipientName ? { recipientName: sanitizeStr(params.recipientName, 140) } : {}),
+          ...(params.recipientPhone ? { recipientPhone: sanitizeStr(params.recipientPhone, 32) } : {}),
+          title: sanitizeStr(params.title, 160),
+          body: sanitizeStr(params.body, 600),
+          status: 'envoyee',
+        };
+        const next = [nextNotif, ...notifications];
+        setNotifications(next);
+        persistLocalSnapshot({ notifications: next });
+        if (params.channel === 'push_client' || params.channel === 'alerte_interne') {
+          triggerBrowserPush(params.title, params.body);
+        }
+        return;
+      }
       try {
         await setDoc(doc(db, 'notifications', id), {
           id,
@@ -588,7 +885,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.CREATE, `notifications/${id}`);
       }
     },
-    [triggerBrowserPush]
+    [user, notifications, persistLocalSnapshot, triggerBrowserPush]
   );
 
   const initializeDemoData = useCallback(async () => {
@@ -603,7 +900,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const createReservationOrCheckIn = useCallback(
     async (input: CheckInInput) => {
-      if (!user) return;
       // Conflict check against active reservations on same room
       const newStart = new Date(input.startTimeIso).getTime();
       const newEnd = new Date(input.expectedEndIso).getTime();
@@ -625,6 +921,46 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       const id = safeId('res');
       const status = input.isFutureReservation ? 'reservee' : 'en_cours';
+      if (!user) {
+        const nextRes: Reservation = {
+          id,
+          roomId: input.room.id,
+          roomNumber: input.room.number,
+          ...(input.customerId ? { customerId: input.customerId } : {}),
+          customerName: sanitizeStr(input.customerName || 'Client de passage', 140),
+          ...(input.customerPhone ? { customerPhone: sanitizeStr(input.customerPhone, 32) } : {}),
+          packageType: input.packageType,
+          checkInTime: input.startTimeIso,
+          expectedCheckOutTime: input.expectedEndIso,
+          status,
+          roomAmount: Math.max(0, Math.round(input.roomAmount)),
+          minibarTotal: 0,
+          discountAmount: 0,
+          totalAmount: Math.max(0, Math.round(input.roomAmount)),
+          paymentStatus: 'en_attente',
+          ...(input.notes ? { notes: sanitizeStr(input.notes, 500) } : {}),
+          createdBy: 'pin-admin',
+        };
+        const nextReservations = [nextRes, ...reservations];
+        const nextRooms = rooms.map((r) =>
+          r.id === input.room.id
+            ? {
+                ...r,
+                status: (input.isFutureReservation ? 'reservee' : 'occupee') as RoomStatus,
+                currentReservationId: id,
+              }
+            : r
+        );
+        setReservations(nextReservations);
+        setRooms(nextRooms);
+        persistLocalSnapshot({ reservations: nextReservations, rooms: nextRooms });
+        pushToast(
+          input.isFutureReservation ? 'Réservation confirmée' : 'Arrivée enregistrée',
+          `Chambre ${input.room.number} assignée à ${input.customerName}.`,
+          'success'
+        );
+        return;
+      }
       const batch = writeBatch(db);
       batch.set(doc(db, 'reservations', id), {
         id,
@@ -682,7 +1018,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.WRITE, `reservations/${id}`);
       }
     },
-    [user, reservations, settings, pushToast, sendAppNotification, writeAudit]
+    [user, rooms, reservations, settings, persistLocalSnapshot, pushToast, sendAppNotification, writeAudit]
   );
 
   const extendReservation = useCallback(
@@ -690,6 +1026,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const nextEnd = new Date(new Date(res.expectedCheckOutTime).getTime() + addHours * 3600 * 1000).toISOString();
       const nextRoomAmount = res.roomAmount + Math.round(extraFee);
       const nextTotal = Math.max(0, nextRoomAmount + res.minibarTotal - res.discountAmount);
+      if (!user) {
+        const next = reservations.map((r) =>
+          r.id === res.id
+            ? { ...r, expectedCheckOutTime: nextEnd, roomAmount: nextRoomAmount, totalAmount: nextTotal }
+            : r
+        );
+        setReservations(next);
+        persistLocalSnapshot({ reservations: next });
+        pushToast('Séjour prolongé', `Chambre ${res.roomNumber} prolongée de ${addHours} heure(s).`, 'success');
+        return;
+      }
       try {
         await updateDoc(doc(db, 'reservations', res.id), {
           expectedCheckOutTime: nextEnd,
@@ -703,7 +1050,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.UPDATE, `reservations/${res.id}`);
       }
     },
-    [pushToast, writeAudit]
+    [user, reservations, persistLocalSnapshot, pushToast, writeAudit]
   );
 
   const addMinibarToReservation = useCallback(
@@ -1074,6 +1421,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const updateRoomStatus = useCallback(
     async (room: Room, status: RoomStatus, notes?: string) => {
+      if (!user) {
+        const next = rooms.map((r) =>
+          r.id === room.id
+            ? {
+                ...r,
+                status,
+                ...(status === 'libre' ? { lastCleanedAt: new Date().toISOString() } : {}),
+                ...(notes !== undefined ? { notes: sanitizeStr(notes, 500) } : {}),
+              }
+            : r
+        );
+        setRooms(next);
+        persistLocalSnapshot({ rooms: next });
+        pushToast(`Chambre ${room.number}`, 'Statut mis à jour.', 'gold');
+        return;
+      }
       try {
         await updateDoc(doc(db, 'rooms', room.id), {
           status,
@@ -1086,11 +1449,44 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.UPDATE, `rooms/${room.id}`);
       }
     },
-    [pushToast]
+    [user, rooms, persistLocalSnapshot, pushToast]
+  );
+
+  const assignRoomImage = useCallback(
+    async (room: Room, imageUrl: string) => {
+      if (!user) {
+        const next = rooms.map((r) => (r.id === room.id ? { ...r, imageUrl } : r));
+        setRooms(next);
+        persistLocalSnapshot({ rooms: next });
+        pushToast(`Photo mise à jour`, `Chambre ${room.number} illustrée.`, 'success');
+        return;
+      }
+      try {
+        await updateDoc(doc(db, 'rooms', room.id), {
+          imageUrl,
+          updatedAt: serverTimestamp(),
+        });
+        await writeAudit('photo_chambre', `Chambre ${room.number}`, 'Image de la suite mise à jour');
+        pushToast(`Photo mise à jour`, `Chambre ${room.number} illustrée.`, 'success');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `rooms/${room.id}`);
+      }
+    },
+    [user, rooms, persistLocalSnapshot, writeAudit, pushToast]
   );
 
   const saveRoom = useCallback(
     async (roomData: Omit<Room, 'updatedAt'>) => {
+      if (!user) {
+        const exists = rooms.some((r) => r.id === roomData.id);
+        const next = exists
+          ? rooms.map((r) => (r.id === roomData.id ? { ...r, ...roomData } : r))
+          : [...rooms, { ...roomData }];
+        setRooms(next);
+        persistLocalSnapshot({ rooms: next });
+        pushToast('Chambre enregistrée', `La chambre ${roomData.number} est sauvegardée.`, 'success');
+        return;
+      }
       try {
         await setDoc(doc(db, 'rooms', roomData.id), {
           ...roomData,
@@ -1102,11 +1498,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.WRITE, `rooms/${roomData.id}`);
       }
     },
-    [pushToast, writeAudit]
+    [user, rooms, persistLocalSnapshot, pushToast, writeAudit]
   );
 
   const deleteRoom = useCallback(
     async (roomId: string) => {
+      if (!user) {
+        const next = rooms.filter((r) => r.id !== roomId);
+        setRooms(next);
+        persistLocalSnapshot({ rooms: next });
+        pushToast('Chambre supprimée', undefined, 'warning');
+        return;
+      }
       try {
         await deleteDoc(doc(db, 'rooms', roomId));
         pushToast('Chambre supprimée', undefined, 'warning');
@@ -1114,7 +1517,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.DELETE, `rooms/${roomId}`);
       }
     },
-    [pushToast]
+    [user, rooms, persistLocalSnapshot, pushToast]
   );
 
   const openCashSession = useCallback(
@@ -1307,6 +1710,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       notes?: string;
     }) => {
       const id = safeId('task');
+      if (!user) {
+        const nextTask: StaffTask = {
+          id,
+          roomId: params.roomId,
+          roomNumber: params.roomNumber,
+          taskType: params.taskType,
+          priority: params.priority,
+          status: 'a_faire',
+          ...(params.assignedToName ? { assignedToName: sanitizeStr(params.assignedToName, 120) } : {}),
+          ...(params.notes ? { notes: sanitizeStr(params.notes, 400) } : {}),
+        };
+        const next = [nextTask, ...staffTasks];
+        setStaffTasks(next);
+        persistLocalSnapshot({ staffTasks: next });
+        pushToast('Tâche créée', `Chambre ${params.roomNumber}`, 'success');
+        return;
+      }
       try {
         await setDoc(doc(db, 'staffTasks', id), {
           id,
@@ -1325,11 +1745,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.CREATE, `staffTasks/${id}`);
       }
     },
-    [pushToast]
+    [user, staffTasks, persistLocalSnapshot, pushToast]
   );
 
   const updateStaffTaskStatus = useCallback(
     async (task: StaffTask, status: TaskStatus) => {
+      if (!user) {
+        const nextTasks = staffTasks.map((t) => (t.id === task.id ? { ...t, status } : t));
+        let nextRooms = rooms;
+        if (status === 'en_cours' && (task.taskType === 'menage_express' || task.taskType === 'remise_etat')) {
+          nextRooms = rooms.map((r) => (r.id === task.roomId ? { ...r, status: 'en_nettoyage' as RoomStatus } : r));
+        } else if (status === 'terminee' && (task.taskType === 'menage_express' || task.taskType === 'remise_etat')) {
+          nextRooms = rooms.map((r) =>
+            r.id === task.roomId
+              ? { ...r, status: 'libre' as RoomStatus, lastCleanedAt: new Date().toISOString() }
+              : r
+          );
+        }
+        setStaffTasks(nextTasks);
+        setRooms(nextRooms);
+        persistLocalSnapshot({ staffTasks: nextTasks, rooms: nextRooms });
+        pushToast(
+          status === 'terminee' ? 'Tâche terminée' : 'Tâche en cours',
+          `Chambre ${task.roomNumber}${status === 'terminee' ? ' remise disponible' : ''}.`,
+          'success'
+        );
+        return;
+      }
       const batch = writeBatch(db);
       batch.update(doc(db, 'staffTasks', task.id), {
         status,
@@ -1358,16 +1800,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.UPDATE, `staffTasks/${task.id}`);
       }
     },
-    [pushToast]
+    [user, staffTasks, rooms, persistLocalSnapshot, pushToast]
   );
 
   const markNotificationRead = useCallback(async (notif: AppNotification) => {
+    if (!user) {
+      const next = notifications.map((n) => (n.id === notif.id ? { ...n, status: 'lue' as const } : n));
+      setNotifications(next);
+      persistLocalSnapshot({ notifications: next });
+      return;
+    }
     try {
       await updateDoc(doc(db, 'notifications', notif.id), { status: 'lue' });
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `notifications/${notif.id}`);
     }
-  }, []);
+  }, [user, notifications, persistLocalSnapshot]);
 
   const updateSettings = useCallback(
     async (next: Partial<EstablishmentSettings>) => {
@@ -1375,6 +1823,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...settings,
         ...next,
       };
+      if (!user) {
+        setSettings(merged);
+        persistLocalSnapshot({ settings: merged });
+        pushToast('Paramètres enregistrés', 'Configuration locale mise à jour.', 'success');
+        return;
+      }
       try {
         await setDoc(doc(db, 'settings', 'main'), {
           ...merged,
@@ -1386,7 +1840,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.WRITE, 'settings/main');
       }
     },
-    [settings, pushToast, writeAudit]
+    [user, settings, persistLocalSnapshot, pushToast, writeAudit]
   );
 
   const updateUserRole = useCallback(
@@ -1412,9 +1866,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     profile,
     isAdmin,
     isManager,
+    isAuthenticated,
+    isPinSession,
+    isLocked,
+    pinLockEnabled,
+    unlockWithPin,
+    lockApp,
+    updatePinCode,
+    togglePinLockEnabled,
     signIn,
     logout,
     authError,
+    customImages,
+    uploadCustomImages,
+    deleteCustomImage,
+    resolveImageUrl,
+    assignRoomImage,
     isOnline,
     hasPendingWrites,
     dataFromCache,

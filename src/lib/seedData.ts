@@ -2,12 +2,113 @@ import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { computeTaxBreakdown, formatFNENumber } from './format';
 
+import type {
+  AppNotification,
+  AuditLog,
+  CashSession,
+  Customer,
+  Invoice,
+  Payment,
+  Reservation,
+  Room,
+  StaffTask,
+  StockItem,
+  Warehouse,
+} from '../types';
+
 export const BRAND_IMAGES = {
   suiteRoyale: '/src/assets/images/suite_royale_nocturne_1797711515020.jpg',
   executive: '/src/assets/images/chambre_executive_nuit_1797711515786.jpg',
   minibar: '/src/assets/images/lounge_minibar_obsidian_1797711518280.jpg',
   lobby: '/src/assets/images/lobby_reception_ecrin_1797711518627.jpg',
+  suiteObsidienne: '/src/assets/images/suite_obsidienne_jacuzzi_1797719433456.jpg',
+  suiteChampagne: '/src/assets/images/suite_champagne_panoramique_1797719434188.jpg',
+  chambreAmbre: '/src/assets/images/chambre_ambre_velours_1797719434356.jpg',
+  chambreEbene: '/src/assets/images/chambre_ebene_moderne_1797719433697.jpg',
+  salonTerrasse: '/src/assets/images/salon_executif_terrasse_1797719432709.jpg',
+  spaMarbre: '/src/assets/images/salle_bain_marbre_nuit_1797719433145.jpg',
 };
+
+export interface GalleryPreset {
+  id: string;
+  label: string;
+  category: 'Suite Signature' | 'Exécutive' | 'Supérieure' | 'Standard' | 'Espaces';
+  url: string;
+  description: string;
+}
+
+export const SUITE_GALLERY: GalleryPreset[] = [
+  {
+    id: 'gal-obsidienne',
+    label: 'Suite Obsidienne & Jacuzzi',
+    category: 'Suite Signature',
+    url: BRAND_IMAGES.suiteObsidienne,
+    description: 'Baignoire balnéo en marbre noir, éclairage laiton et ambiance champagne.',
+  },
+  {
+    id: 'gal-champagne',
+    label: 'Suite Champagne Panoramique',
+    category: 'Suite Signature',
+    url: BRAND_IMAGES.suiteChampagne,
+    description: 'Vue nocturne sur la ville, linge satin ivoire et boiseries en noyer.',
+  },
+  {
+    id: 'gal-ambre',
+    label: 'Chambre Ambre & Velours',
+    category: 'Supérieure',
+    url: BRAND_IMAGES.chambreAmbre,
+    description: 'Tête de lit cannelée rétroéclairée et fauteuil en velours anthracite.',
+  },
+  {
+    id: 'gal-ebene',
+    label: 'Chambre Ébène Moderne',
+    category: 'Standard',
+    url: BRAND_IMAGES.chambreEbene,
+    description: 'Mur d’ardoise texturé, appliques halo chaudes et lignes épurées.',
+  },
+  {
+    id: 'gal-terrasse',
+    label: 'Salon Exécutif & Terrasse',
+    category: 'Exécutive',
+    url: BRAND_IMAGES.salonTerrasse,
+    description: 'Salon privé en cuir noir ouvert sur une terrasse éclairée aux bougies.',
+  },
+  {
+    id: 'gal-spa',
+    label: 'Salle de bain Spa Marbre',
+    category: 'Espaces',
+    url: BRAND_IMAGES.spaMarbre,
+    description: 'Marbre veiné or, douche pluie et miroir circulaire rétroéclairé.',
+  },
+  {
+    id: 'gal-royale',
+    label: 'Suite Royale Nocturne',
+    category: 'Suite Signature',
+    url: BRAND_IMAGES.suiteRoyale,
+    description: 'Atmosphère feutrée et volumes généreux pour séjours d’exception.',
+  },
+  {
+    id: 'gal-exec-nuit',
+    label: 'Chambre Exécutive Nuit',
+    category: 'Exécutive',
+    url: BRAND_IMAGES.executive,
+    description: 'Éclairage tamisé et confort pensé pour les passages discrets.',
+  },
+  {
+    id: 'gal-minibar',
+    label: 'Lounge & Bar Privé',
+    category: 'Espaces',
+    url: BRAND_IMAGES.minibar,
+    description: 'Comptoir minibar sombre et sélection de cuvées & spiritueux.',
+  },
+  {
+    id: 'gal-lobby',
+    label: 'Réception L’Écrin',
+    category: 'Espaces',
+    url: BRAND_IMAGES.lobby,
+    description: 'Accueil nocturne discret aux finitions laiton et pierre sombre.',
+  },
+];
 
 export const DEFAULT_SETTINGS = {
   businessName: "L'Écrin Résidence & Suites",
@@ -28,26 +129,13 @@ export const DEFAULT_SETTINGS = {
   autoPushCheckOut: true,
 };
 
-/**
- * Explicit admin-triggered initialization of starter establishment data.
- * Uses bounded batched writes and never runs automatically on mount.
- */
-export async function seedStarterEstablishment(actorUid: string, actorName: string): Promise<void> {
+export function buildStarterLocalData(actorUid = 'pin-admin', actorName = 'Direction (PIN)') {
   const now = new Date();
   const hoursFromNow = (h: number) => new Date(now.getTime() + h * 3600 * 1000).toISOString();
   const minutesFromNow = (m: number) => new Date(now.getTime() + m * 60 * 1000).toISOString();
   const year = now.getFullYear();
 
-  const batch = writeBatch(db);
-
-  // 1. Settings
-  batch.set(doc(db, 'settings', 'main'), {
-    ...DEFAULT_SETTINGS,
-    updatedAt: serverTimestamp(),
-  });
-
-  // 2. Rooms (8 curated luxury rooms across 2 wings)
-  const rooms = [
+  const rooms: Room[] = [
     {
       id: 'ch-101',
       number: '101',
@@ -62,7 +150,7 @@ export async function seedStarterEstablishment(actorUid: string, actorName: stri
       rate6h: 25000,
       rateHalfNight: 30000,
       rateFullNight: 42000,
-      imageUrl: BRAND_IMAGES.executive,
+      imageUrl: BRAND_IMAGES.chambreEbene,
       amenities: ['Lit Queen', 'Douche pluie', 'Wi-Fi fibre', 'Climatisation'],
       lastCleanedAt: hoursFromNow(-1.5),
     },
@@ -80,7 +168,7 @@ export async function seedStarterEstablishment(actorUid: string, actorName: stri
       rate6h: 32000,
       rateHalfNight: 38000,
       rateFullNight: 52000,
-      imageUrl: BRAND_IMAGES.executive,
+      imageUrl: BRAND_IMAGES.chambreAmbre,
       amenities: ['Lit King', 'Minibar', 'Éclairage tamisé', 'Smart TV'],
       currentReservationId: 'res-demo-102',
       lastCleanedAt: hoursFromNow(-3),
@@ -99,7 +187,7 @@ export async function seedStarterEstablishment(actorUid: string, actorName: stri
       rate6h: 32000,
       rateHalfNight: 38000,
       rateFullNight: 52000,
-      imageUrl: BRAND_IMAGES.executive,
+      imageUrl: BRAND_IMAGES.spaMarbre,
       amenities: ['Lit King', 'Douche italienne', 'Minibar', 'Wi-Fi fibre'],
       lastCleanedAt: hoursFromNow(-5),
     },
@@ -117,7 +205,7 @@ export async function seedStarterEstablishment(actorUid: string, actorName: stri
       rate6h: 45000,
       rateHalfNight: 55000,
       rateFullNight: 75000,
-      imageUrl: BRAND_IMAGES.minibar,
+      imageUrl: BRAND_IMAGES.salonTerrasse,
       amenities: ['Lit King', 'Bar privé', 'Baignoire', 'Terrasse'],
       lastCleanedAt: hoursFromNow(-0.5),
     },
@@ -135,7 +223,7 @@ export async function seedStarterEstablishment(actorUid: string, actorName: stri
       rate6h: 65000,
       rateHalfNight: 80000,
       rateFullNight: 115000,
-      imageUrl: BRAND_IMAGES.suiteRoyale,
+      imageUrl: BRAND_IMAGES.suiteObsidienne,
       amenities: ['Suite 58m²', 'Jacuzzi', 'Bar champagne', 'Entrée discrète'],
       currentReservationId: 'res-demo-201',
       lastCleanedAt: hoursFromNow(-2.5),
@@ -154,7 +242,7 @@ export async function seedStarterEstablishment(actorUid: string, actorName: stri
       rate6h: 65000,
       rateHalfNight: 80000,
       rateFullNight: 115000,
-      imageUrl: BRAND_IMAGES.suiteRoyale,
+      imageUrl: BRAND_IMAGES.suiteChampagne,
       amenities: ['Suite 60m²', 'Vue nocturne', 'Salon privé', 'Service étage'],
       currentReservationId: 'res-demo-202',
       lastCleanedAt: hoursFromNow(-1),
@@ -180,33 +268,25 @@ export async function seedStarterEstablishment(actorUid: string, actorName: stri
     {
       id: 'ch-204',
       number: '204',
-      name: 'Chambre Acacia',
+      name: 'Suite Royale 204',
       wing: 'Aile Prestige',
       floor: 2,
-      category: 'Standard',
+      category: 'Suite Signature',
       status: 'maintenance',
-      rate1h: 8000,
-      rate2h: 12000,
-      rate3h: 16000,
-      rate6h: 25000,
-      rateHalfNight: 30000,
-      rateFullNight: 42000,
-      imageUrl: BRAND_IMAGES.executive,
-      amenities: ['Lit Queen', 'Douche pluie', 'Climatisation'],
+      rate1h: 18000,
+      rate2h: 28000,
+      rate3h: 38000,
+      rate6h: 58000,
+      rateHalfNight: 72000,
+      rateFullNight: 98000,
+      imageUrl: BRAND_IMAGES.suiteRoyale,
+      amenities: ['Lit King', 'Douche pluie', 'Climatisation', 'Bar privé'],
       notes: 'Révision climatisation en cours',
       lastCleanedAt: hoursFromNow(-24),
     },
   ];
 
-  for (const room of rooms) {
-    batch.set(doc(db, 'rooms', room.id), {
-      ...room,
-      updatedAt: serverTimestamp(),
-    });
-  }
-
-  // 3. Customers & Loyalty
-  const customers = [
+  const customers: Customer[] = [
     {
       id: 'cust-01',
       fullName: 'Kouassi Yao Franck',
@@ -253,15 +333,8 @@ export async function seedStarterEstablishment(actorUid: string, actorName: stri
       lastVisitAt: hoursFromNow(-72),
     },
   ];
-  for (const cust of customers) {
-    batch.set(doc(db, 'customers', cust.id), {
-      ...cust,
-      updatedAt: serverTimestamp(),
-    });
-  }
 
-  // 4. Active & sample Reservations
-  const reservations = [
+  const reservations: Reservation[] = [
     {
       id: 'res-demo-102',
       roomId: 'ch-102',
@@ -320,27 +393,19 @@ export async function seedStarterEstablishment(actorUid: string, actorName: stri
       createdBy: actorUid,
     },
   ];
-  for (const r of reservations) {
-    batch.set(doc(db, 'reservations', r.id), {
-      ...r,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  }
 
-  // 5. Cash session
-  batch.set(doc(db, 'cashSessions', 'cs-today'), {
-    id: 'cs-today',
-    openedBy: actorUid,
-    openedByName: actorName,
-    openedAt: hoursFromNow(-6),
-    openingFloat: 50000,
-    status: 'ouverte',
-    notes: 'Caisse principale réception',
-    updatedAt: serverTimestamp(),
-  });
+  const cashSessions: CashSession[] = [
+    {
+      id: 'cs-today',
+      openedBy: actorUid,
+      openedByName: actorName,
+      openedAt: hoursFromNow(-6),
+      openingFloat: 50000,
+      status: 'ouverte',
+      notes: 'Caisse principale réception',
+    },
+  ];
 
-  // 6. Recent Payments & FNE Invoices (completed stays)
   const sampleInvoices = [
     {
       id: 'inv-demo-1',
@@ -381,10 +446,10 @@ export async function seedStarterEstablishment(actorUid: string, actorName: stri
     },
   ];
 
-  for (const s of sampleInvoices) {
+  const invoices: Invoice[] = sampleInvoices.map((s) => {
     const fneNumber = formatFNENumber(year, s.seq);
     const tax = computeTaxBreakdown(s.amountTTC, 18, 'RNI');
-    batch.set(doc(db, 'invoices', s.id), {
+    return {
       id: s.id,
       fneNumber,
       invoiceType: 'vente',
@@ -402,43 +467,28 @@ export async function seedStarterEstablishment(actorUid: string, actorName: stri
       qrPayload: `FNE|${fneNumber}|NCC:${DEFAULT_SETTINGS.ncc}|TTC:${tax.amountTTC}|TVA:${tax.amountTVA}|${s.paidAt}`,
       issuedAt: s.paidAt,
       createdBy: actorUid,
-      createdAt: serverTimestamp(),
-    });
-    batch.set(doc(db, 'invoices', s.id, 'lines', 'line-1'), {
-      id: 'line-1',
-      description: s.lineDesc,
-      quantity: 1,
-      unitPriceHT: tax.amountHT,
-      taxRate: 18,
-      totalHT: tax.amountHT,
-      totalTTC: tax.amountTTC,
-    });
-    batch.set(doc(db, 'payments', `pay-demo-${s.seq}`), {
-      id: `pay-demo-${s.seq}`,
-      invoiceId: s.id,
-      sessionId: 'cs-today',
-      method: s.method,
-      amount: s.amountTTC,
-      ...(s.ref ? { operatorReference: s.ref } : {}),
-      cashierName: actorName,
-      paidAt: s.paidAt,
-      createdBy: actorUid,
-      createdAt: serverTimestamp(),
-    });
-  }
+    };
+  });
 
-  // 7. Warehouses
-  const warehouses = [
+  const payments: Payment[] = sampleInvoices.map((s) => ({
+    id: `pay-demo-${s.seq}`,
+    invoiceId: s.id,
+    sessionId: 'cs-today',
+    method: s.method,
+    amount: s.amountTTC,
+    ...(s.ref ? { operatorReference: s.ref } : {}),
+    cashierName: actorName,
+    paidAt: s.paidAt,
+    createdBy: actorUid,
+  }));
+
+  const warehouses: Warehouse[] = [
     { id: 'wh-central', name: 'Entrepôt Central', code: 'CEN', location: 'Sous-sol Bâtiment A', managerName: 'Ibrahim Koné' },
     { id: 'wh-bar', name: 'Bar & Minibar', code: 'BAR', location: 'Réception & Étages', managerName: 'Clarisse N’Guessan' },
     { id: 'wh-linge', name: 'Lingerie & Entretien', code: 'LIN', location: '1er étage — Annexe', managerName: 'Awa Coulibaly' },
   ];
-  for (const w of warehouses) {
-    batch.set(doc(db, 'warehouses', w.id), { ...w, updatedAt: serverTimestamp() });
-  }
 
-  // 8. Stock items
-  const stockItems = [
+  const stockItems: StockItem[] = [
     { id: 'stk-champ', sku: 'CH-MOET-75', name: 'Champagne Brut Impérial 75cl', category: 'Champagnes', unit: 'bouteille', warehouseId: 'wh-bar', quantity: 6, minThreshold: 8, costPrice: 28000, salePrice: 45000 },
     { id: 'stk-eau', sku: 'BO-AWA-50', name: 'Eau minérale Awa 50cl', category: 'Boissons', unit: 'bouteille', warehouseId: 'wh-bar', quantity: 48, minThreshold: 20, costPrice: 300, salePrice: 1000 },
     { id: 'stk-soda', sku: 'BO-RED-25', name: 'Boisson énergisante 25cl', category: 'Boissons', unit: 'canette', warehouseId: 'wh-central', quantity: 72, minThreshold: 24, costPrice: 800, salePrice: 2500 },
@@ -448,12 +498,8 @@ export async function seedStarterEstablishment(actorUid: string, actorName: stri
     { id: 'stk-kit', sku: 'HY-KIT-LUX', name: 'Trousse d’accueil & hygiène', category: 'Hygiène', unit: 'kit', warehouseId: 'wh-central', quantity: 95, minThreshold: 30, costPrice: 900, salePrice: 0 },
     { id: 'stk-snack', sku: 'SN-NOIX-100', name: 'Amandes & noix grillées 100g', category: 'Snacks', unit: 'sachet', warehouseId: 'wh-bar', quantity: 19, minThreshold: 10, costPrice: 1200, salePrice: 3000 },
   ];
-  for (const s of stockItems) {
-    batch.set(doc(db, 'stockItems', s.id), { ...s, updatedAt: serverTimestamp() });
-  }
 
-  // 9. Staff Tasks
-  const tasks = [
+  const staffTasks: StaffTask[] = [
     {
       id: 'task-103',
       roomId: 'ch-103',
@@ -485,16 +531,8 @@ export async function seedStarterEstablishment(actorUid: string, actorName: stri
       notes: 'Préparer bouteille champagne + 2 verres en cristal',
     },
   ];
-  for (const t of tasks) {
-    batch.set(doc(db, 'staffTasks', t.id), {
-      ...t,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  }
 
-  // 10. Notifications
-  const notifications = [
+  const notifications: AppNotification[] = [
     {
       id: 'notif-1',
       channel: 'push_client',
@@ -525,20 +563,90 @@ export async function seedStarterEstablishment(actorUid: string, actorName: stri
       status: 'envoyee',
     },
   ];
-  for (const n of notifications) {
+
+  const auditLogs: AuditLog[] = [
+    {
+      id: 'log-init',
+      action: 'initialisation_donnees',
+      target: "L'Écrin Résidence & Suites",
+      details: 'Création des 8 chambres, galerie nocturne Imagen, entrepôts et factures FNE.',
+      actorUid,
+      actorName,
+    },
+  ];
+
+  return {
+    settings: { ...DEFAULT_SETTINGS },
+    rooms,
+    customers,
+    reservations,
+    cashSessions,
+    invoices,
+    payments,
+    warehouses,
+    stockItems,
+    staffTasks,
+    notifications,
+    auditLogs,
+  };
+}
+
+/**
+ * Explicit admin-triggered initialization of starter establishment data.
+ * Uses bounded batched writes and never runs automatically on mount.
+ */
+export async function seedStarterEstablishment(actorUid: string, actorName: string): Promise<void> {
+  const starter = buildStarterLocalData(actorUid, actorName);
+  const batch = writeBatch(db);
+
+  batch.set(doc(db, 'settings', 'main'), {
+    ...starter.settings,
+    updatedAt: serverTimestamp(),
+  });
+
+  for (const room of starter.rooms) {
+    batch.set(doc(db, 'rooms', room.id), { ...room, updatedAt: serverTimestamp() });
+  }
+  for (const cust of starter.customers) {
+    batch.set(doc(db, 'customers', cust.id), { ...cust, updatedAt: serverTimestamp() });
+  }
+  for (const r of starter.reservations) {
+    batch.set(doc(db, 'reservations', r.id), { ...r, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  }
+  for (const cs of starter.cashSessions) {
+    batch.set(doc(db, 'cashSessions', cs.id), { ...cs, updatedAt: serverTimestamp() });
+  }
+  for (const inv of starter.invoices) {
+    const tax = computeTaxBreakdown(inv.amountTTC, inv.taxRate, 'RNI');
+    batch.set(doc(db, 'invoices', inv.id), { ...inv, createdAt: serverTimestamp() });
+    batch.set(doc(db, 'invoices', inv.id, 'lines', 'line-1'), {
+      id: 'line-1',
+      description: `Prestation hôtelière — ${inv.fneNumber}`,
+      quantity: 1,
+      unitPriceHT: tax.amountHT,
+      taxRate: inv.taxRate,
+      totalHT: tax.amountHT,
+      totalTTC: tax.amountTTC,
+    });
+  }
+  for (const pay of starter.payments) {
+    batch.set(doc(db, 'payments', pay.id), { ...pay, createdAt: serverTimestamp() });
+  }
+  for (const w of starter.warehouses) {
+    batch.set(doc(db, 'warehouses', w.id), { ...w, updatedAt: serverTimestamp() });
+  }
+  for (const s of starter.stockItems) {
+    batch.set(doc(db, 'stockItems', s.id), { ...s, updatedAt: serverTimestamp() });
+  }
+  for (const t of starter.staffTasks) {
+    batch.set(doc(db, 'staffTasks', t.id), { ...t, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  }
+  for (const n of starter.notifications) {
     batch.set(doc(db, 'notifications', n.id), { ...n, createdAt: serverTimestamp() });
   }
-
-  // 11. Audit Log
-  batch.set(doc(db, 'auditLogs', 'log-init'), {
-    id: 'log-init',
-    action: 'initialisation_donnees',
-    target: "L'Écrin Résidence & Suites",
-    details: 'Création des 8 chambres, 3 entrepôts, clients fidélité et premières factures FNE.',
-    actorUid,
-    actorName,
-    createdAt: serverTimestamp(),
-  });
+  for (const l of starter.auditLogs) {
+    batch.set(doc(db, 'auditLogs', l.id), { ...l, createdAt: serverTimestamp() });
+  }
 
   try {
     await batch.commit();

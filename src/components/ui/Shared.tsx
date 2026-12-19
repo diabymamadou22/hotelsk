@@ -60,9 +60,11 @@ export function LuxuryImage({
   alt: string;
   className?: string;
 }) {
-  const [failed, setFailed] = useState(false);
+  const { resolveImageUrl } = useApp();
+  const resolved = resolveImageUrl(src);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
-  if (!src || failed) {
+  if (!resolved || failedSrc === resolved) {
     return (
       <div
         className={`bg-gradient-to-br from-[#1A1A20] via-[#131317] to-[#0B0B0D] flex items-center justify-center text-[#D4AF6A]/45 ${className}`}
@@ -75,10 +77,10 @@ export function LuxuryImage({
 
   return (
     <img
-      src={src}
+      src={resolved}
       alt={alt}
       referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+      onError={() => setFailedSrc(resolved)}
       className={className}
     />
   );

@@ -1,12 +1,12 @@
-import React, { useEffect, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, Lock, Plus, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { formatFCFA, safeId } from '../../lib/format';
-import { BRAND_IMAGES } from '../../lib/seedData';
+import { BRAND_IMAGES, SUITE_GALLERY } from '../../lib/seedData';
 import { ROLE_LABELS, Room, RoomCategory, UserRole } from '../../types';
-import { Modal, SectionHeader } from '../ui/Shared';
+import { LuxuryImage, Modal, SectionHeader } from '../ui/Shared';
 
-type AdminTab = 'fiscal' | 'rooms' | 'team' | 'audit';
+type AdminTab = 'fiscal' | 'rooms' | 'team' | 'security' | 'audit';
 
 export function AdminView() {
   const {
@@ -15,11 +15,20 @@ export function AdminView() {
     usersList,
     auditLogs,
     isAdmin,
+    user,
+    isPinSession,
+    pinLockEnabled,
+    customImages,
+    uploadCustomImages,
     updateSettings,
     saveRoom,
     deleteRoom,
     updateUserRole,
     initializeDemoData,
+    updatePinCode,
+    togglePinLockEnabled,
+    lockApp,
+    signIn,
   } = useApp();
 
   const [tab, setTab] = useState<AdminTab>('fiscal');
@@ -29,6 +38,13 @@ export function AdminView() {
     setForm(settings);
   }, [settings]);
 
+  // PIN change state
+  const [currentPin, setCurrentPin] = useState('');
+  const [newPin, setNewPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
+  const [pinMsg, setPinMsg] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
+  const [pinSaving, setPinSaving] = useState(false);
+
   // Room editor modal
   const [roomModalOpen, setRoomModalOpen] = useState(false);
   const [editingRoom, setEditingRoom] = useState<Room | null>(null);
@@ -37,12 +53,14 @@ export function AdminView() {
   const [rWing, setRWing] = useState('Aile Prestige');
   const [rFloor, setRFloor] = useState('1');
   const [rCategory, setRCategory] = useState<RoomCategory>('Supérieure');
+  const [rImageUrl, setRImageUrl] = useState<string>(BRAND_IMAGES.chambreAmbre);
   const [r1h, setR1h] = useState('10000');
   const [r2h, setR2h] = useState('15000');
   const [r3h, setR3h] = useState('20000');
   const [r6h, setR6h] = useState('32000');
   const [rHalf, setRHalf] = useState('38000');
   const [rFull, setRFull] = useState('52000');
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const openNewRoom = () => {
     setEditingRoom(null);
@@ -51,6 +69,7 @@ export function AdminView() {
     setRWing('Aile Jardin');
     setRFloor('1');
     setRCategory('Supérieure');
+    setRImageUrl(BRAND_IMAGES.chambreAmbre);
     setR1h('10000');
     setR2h('15000');
     setR3h('20000');
@@ -67,6 +86,9 @@ export function AdminView() {
     setRWing(r.wing);
     setRFloor(String(r.floor));
     setRCategory(r.category);
+    setRImageUrl(
+      r.imageUrl || (r.category === 'Suite Signature' ? BRAND_IMAGES.suiteObsidienne : BRAND_IMAGES.chambreAmbre)
+    );
     setR1h(String(r.rate1h));
     setR2h(String(r.rate2h));
     setR3h(String(r.rate3h));
@@ -92,18 +114,40 @@ export function AdminView() {
       rate6h: Number(r6h) || 0,
       rateHalfNight: Number(rHalf) || 0,
       rateFullNight: Number(rFull) || 0,
-      imageUrl:
-        editingRoom?.imageUrl ||
-        (rCategory === 'Suite Signature' ? BRAND_IMAGES.suiteRoyale : BRAND_IMAGES.executive),
+      imageUrl: rImageUrl,
     });
     setRoomModalOpen(false);
+  };
+
+  const handleChangePin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPinMsg(null);
+    if (!/^[0-9]{4,8}$/.test(newPin.trim())) {
+      setPinMsg({ type: 'error', text: 'Le nouveau code PIN doit contenir entre 4 et 8 chiffres.' });
+      return;
+    }
+    if (newPin.trim() !== confirmPin.trim()) {
+      setPinMsg({ type: 'error', text: 'La confirmation du nouveau code PIN ne correspond pas.' });
+      return;
+    }
+    setPinSaving(true);
+    const res = await updatePinCode(currentPin, newPin);
+    setPinSaving(false);
+    if (!res.ok) {
+      setPinMsg({ type: 'error', text: res.error || 'Modification impossible.' });
+      return;
+    }
+    setPinMsg({ type: 'success', text: 'Votre code PIN a été modifié avec succès.' });
+    setCurrentPin('');
+    setNewPin('');
+    setConfirmPin('');
   };
 
   return (
     <div className="space-y-6">
       <SectionHeader
         title="Administration"
-        subtitle="Paramètres fiscaux FNE, tarification par chambre, gestion des rôles et journal d’audit"
+        subtitle="Paramètres fiscaux FNE, tarification par chambre, sécurité PIN, équipe et journal d’audit"
         action={
           rooms.length === 0 && (
             <button
@@ -122,6 +166,7 @@ export function AdminView() {
           { id: 'fiscal', label: 'Fiscalité & FNE' },
           { id: 'rooms', label: 'Chambres & Tarifs' },
           { id: 'team', label: 'Équipe & Rôles' },
+          { id: 'security', label: 'Sécurité & PIN' },
           { id: 'audit', label: 'Journal d’audit' },
         ] as const).map((t) => (
           <button
@@ -397,6 +442,151 @@ export function AdminView() {
         </div>
       )}
 
+      {/* Security & PIN tab */}
+      {tab === 'security' && (
+        <div className="grid lg:grid-cols-12 gap-6 max-w-4xl">
+          <form
+            onSubmit={handleChangePin}
+            className="lg:col-span-7 bg-[#131317] border border-white/8 rounded-2xl p-6 space-y-5"
+          >
+            <div>
+              <h2 className="font-display text-2xl text-[#F5F2EB]">Modifier le code PIN</h2>
+              <p className="text-xs text-[#A6A095] mt-1">
+                Choisissez un code numérique de 4 à 8 chiffres. Il est stocké chiffré (SHA-256) sur cet appareil.
+              </p>
+            </div>
+
+            {pinMsg && (
+              <div
+                className={`p-3 rounded-lg border text-xs ${
+                  pinMsg.type === 'success'
+                    ? 'border-[#3FA678]/40 bg-[#3FA678]/10 text-[#F5F2EB]'
+                    : 'border-[#C85A53]/40 bg-[#C85A53]/10 text-[#F5F2EB]'
+                }`}
+              >
+                {pinMsg.text}
+              </div>
+            )}
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs text-[#A6A095] mb-1.5">Code PIN actuel</label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={8}
+                  value={currentPin}
+                  onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, ''))}
+                  required
+                  placeholder="•••••"
+                  className="w-full h-11 px-3 rounded-lg bg-[#0B0B0D] border border-white/12 text-sm font-mono tracking-widest text-[#F5F2EB]"
+                />
+              </div>
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs text-[#A6A095] mb-1.5">Nouveau code PIN</label>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    maxLength={8}
+                    value={newPin}
+                    onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
+                    required
+                    placeholder="4 à 8 chiffres"
+                    className="w-full h-11 px-3 rounded-lg bg-[#0B0B0D] border border-white/12 text-sm font-mono tracking-widest text-[#F5F2EB]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-[#A6A095] mb-1.5">Confirmer le nouveau PIN</label>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    maxLength={8}
+                    value={confirmPin}
+                    onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ''))}
+                    required
+                    placeholder="Répéter le code"
+                    className="w-full h-11 px-3 rounded-lg bg-[#0B0B0D] border border-white/12 text-sm font-mono tracking-widest text-[#F5F2EB]"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <button
+                type="submit"
+                disabled={pinSaving}
+                className="px-6 py-2.5 rounded-lg bg-[#D4AF6A] text-[#0B0B0D] text-xs font-semibold hover:bg-[#E4C585] disabled:opacity-50"
+              >
+                {pinSaving ? 'Mise à jour…' : 'Enregistrer le nouveau PIN'}
+              </button>
+              <button
+                type="button"
+                onClick={lockApp}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-white/12 text-xs text-[#F5F2EB] hover:border-[#D4AF6A]/45"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>Verrouiller maintenant</span>
+              </button>
+            </div>
+          </form>
+
+          <div className="lg:col-span-5 space-y-5">
+            <div className="bg-[#131317] border border-white/8 rounded-2xl p-6 space-y-4">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h3 className="font-display text-xl text-[#F5F2EB]">Verrouillage au démarrage</h3>
+                  <p className="text-xs text-[#A6A095] mt-1 leading-relaxed">
+                    Exiger le code PIN à l’ouverture même lorsqu’un compte Google est connecté.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={pinLockEnabled}
+                  onClick={() => togglePinLockEnabled(!pinLockEnabled)}
+                  className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${
+                    pinLockEnabled ? 'bg-[#D4AF6A]' : 'bg-white/15'
+                  }`}
+                >
+                  <span
+                    className={`block w-4 h-4 rounded-full bg-[#0B0B0D] transition-transform ${
+                      pinLockEnabled ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-[#131317] border border-white/8 rounded-2xl p-6 space-y-4">
+              <div className="flex items-center gap-2.5 text-[#D4AF6A]">
+                <ShieldCheck className="w-4 h-4" />
+                <span className="text-xs font-medium">État de synchronisation</span>
+              </div>
+              <p className="text-xs text-[#A6A095] leading-relaxed">
+                {user
+                  ? `Connecté en tant que ${user.email || 'compte Google'}. Vos chambres et factures sont synchronisées avec Cloud Firestore.`
+                  : isPinSession
+                  ? 'Vous utilisez actuellement le mode Code PIN local. Connectez votre compte Google pour activer la synchronisation temps réel Cloud Firestore multi-appareils.'
+                  : 'Non connecté.'}
+              </p>
+              {!user && (
+                <button
+                  type="button"
+                  onClick={signIn}
+                  className="w-full py-2.5 rounded-lg border border-[#D4AF6A]/45 text-xs font-medium text-[#E4C585] hover:bg-[#D4AF6A]/10"
+                >
+                  Connecter un compte Google
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Audit Log tab */}
       {tab === 'audit' && (
         <div className="bg-[#131317] border border-white/8 rounded-2xl overflow-hidden">
@@ -456,6 +646,61 @@ export function AdminView() {
               <input type="number" min={0} value={rFloor} onChange={(e) => setRFloor(e.target.value)} className="w-full h-10 px-3 rounded-lg bg-[#0B0B0D] border border-white/12 text-sm font-mono text-[#F5F2EB]" />
             </div>
           </div>
+
+          {/* Photo picker inside room modal */}
+          <div className="space-y-2 pt-2 border-t border-white/8">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs text-[#A6A095]">Visuel de la chambre</label>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 text-xs text-[#E4C585] hover:text-[#D4AF6A]"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Importer une photo</span>
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={async (e) => {
+                  const created = await uploadCustomImages(e.target.files || [], rCategory);
+                  if (created[0]) setRImageUrl(created[0].ref);
+                  e.target.value = '';
+                }}
+              />
+            </div>
+            <div className="grid grid-cols-5 gap-2">
+              {[
+                ...customImages.map((c) => ({ id: c.id, url: c.ref, label: c.label })),
+                ...SUITE_GALLERY.map((g) => ({ id: g.id, url: g.url, label: g.label })),
+              ]
+                .slice(0, 10)
+                .map((thumb) => {
+                  const active = rImageUrl === thumb.url;
+                  return (
+                    <button
+                      key={thumb.id}
+                      type="button"
+                      onClick={() => setRImageUrl(thumb.url)}
+                      title={thumb.label}
+                      className={`relative aspect-[4/3] rounded-lg overflow-hidden border ${
+                        active ? 'border-[#D4AF6A] ring-1 ring-[#D4AF6A]' : 'border-white/10'
+                      }`}
+                    >
+                      <LuxuryImage src={thumb.url} alt={thumb.label} className="w-full h-full object-cover" />
+                      {active && (
+                        <span className="absolute inset-0 bg-[#0B0B0D]/40 flex items-center justify-center text-[#D4AF6A]">
+                          <Check className="w-4 h-4" />
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+
           <div className="grid grid-cols-3 gap-2">
             <div><label className="block text-[11px] text-[#A6A095] mb-1">1 h (FCFA)</label><input type="number" value={r1h} onChange={(e) => setR1h(e.target.value)} className="w-full h-10 px-2 rounded-lg bg-[#0B0B0D] border border-white/12 text-xs font-mono text-[#F5F2EB]" /></div>
             <div><label className="block text-[11px] text-[#A6A095] mb-1">2 h (FCFA)</label><input type="number" value={r2h} onChange={(e) => setR2h(e.target.value)} className="w-full h-10 px-2 rounded-lg bg-[#0B0B0D] border border-white/12 text-xs font-mono text-[#F5F2EB]" /></div>
