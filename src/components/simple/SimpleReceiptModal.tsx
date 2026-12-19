@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
 import { Check, Copy, MessageCircle, Printer, Wifi, X } from 'lucide-react';
 import { formatDateTime, formatFCFA, formatTimeShort } from '../../lib/format';
 import {
+  FneInvoiceType,
   PaymentMethodSimple,
   SimpleSettings,
   buildWhatsAppHref,
+  computeFneTaxBreakdown,
+  formatPaymentLabel,
   getBalanceBreakdown,
 } from '../../lib/simpleStore';
 
@@ -20,6 +24,10 @@ export interface ReceiptData {
   amount: number;
   depositAmount?: number;
   paymentMethod?: PaymentMethodSimple;
+  paymentDetail?: string;
+  fneReference?: string;
+  fneInvoiceType?: FneInvoiceType;
+  clientNcc?: string;
   cashierName?: string;
   statusLabel: 'En cours' | 'Terminé';
 }
@@ -36,6 +44,62 @@ export function SimpleReceiptModal({
   onClose: () => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const [fneQrUrl, setFneQrUrl] = useState<string | null>(null);
+
+  const fneActive = Boolean(settings.fne?.enabled && receipt?.fneReference);
+  const fneTaxRate = settings.fne?.taxRatePercent ?? 0;
+  const fnePriceIncludesTax = settings.fne?.priceIncludesTax ?? true;
+  const fneShowQr = Boolean(settings.fne?.showQrOnReceipt);
+  const fneNcc = settings.fne?.ncc || 'NCC-NC';
+  const fneDefaultType = settings.fne?.defaultInvoiceType || 'B2C';
+  const fneTax = receipt
+    ? computeFneTaxBreakdown(receipt.amount, fneTaxRate, fnePriceIncludesTax)
+    : null;
+  const fneTtc = fneTax?.ttc ?? 0;
+  const fneHt = fneTax?.ht ?? 0;
+  const fneTva = fneTax?.tva ?? 0;
+  const receiptRef = receipt?.fneReference || receipt?.receiptNumber || '';
+  const receiptDate = receipt?.startedAt?.slice(0, 10) || '';
+  const receiptInvoiceType = receipt?.fneInvoiceType || fneDefaultType;
+
+  useEffect(() => {
+    if (!receipt || !fneActive || !fneShowQr) {
+      setFneQrUrl(null);
+      return;
+    }
+    const payload = [
+      'FNE',
+      receiptRef,
+      fneNcc,
+      receiptDate,
+      `TTC:${fneTtc}`,
+      `HT:${fneHt}`,
+      `TVA:${fneTva}`,
+      receiptInvoiceType,
+    ].join('|');
+    let active = true;
+    QRCode.toDataURL(payload, { width: 120, margin: 1 })
+      .then((url) => {
+        if (active) setFneQrUrl(url);
+      })
+      .catch(() => {
+        if (active) setFneQrUrl(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    Boolean(receipt),
+    fneActive,
+    fneShowQr,
+    receiptRef,
+    fneNcc,
+    receiptDate,
+    fneTtc,
+    fneHt,
+    fneTva,
+    receiptInvoiceType,
+  ]);
 
   useEffect(() => {
     if (!receipt) return;
@@ -56,6 +120,7 @@ export function SimpleReceiptModal({
   const wifiName = (settings.wifiName || '').trim();
   const wifiPassword = (settings.wifiPassword || '').trim();
   const hasWifi = Boolean(wifiName || wifiPassword);
+  const paymentDisplay = formatPaymentLabel(receipt.paymentMethod, receipt.paymentDetail);
   const footerText =
     (settings.receiptFooterNote || '').trim() ||
     'Merci pour votre confiance.\nConservez ce reçu jusqu’à votre sortie.';
@@ -70,13 +135,16 @@ export function SimpleReceiptModal({
 
   const hasPhone = Boolean(receipt.guestPhone && receipt.guestPhone.replace(/\D/g, '').length >= 6);
   const waText = [
-    `Reçu ${receipt.receiptNumber} — ${settings.hotelName}`,
+    `${fneActive ? 'Facture FNE' : 'Reçu'} ${receipt.fneReference || receipt.receiptNumber} — ${settings.hotelName}`,
+    fneActive && settings.fne.ncc ? `NCC : ${settings.fne.ncc}` : '',
     `Chambre : ${receipt.roomNumber} · ${receipt.roomName}`,
-    `Client : ${receipt.guestName}`,
+    `Client : ${receipt.guestName}${receipt.clientNcc ? ` (NCC: ${receipt.clientNcc})` : ''}`,
     `Durée : ${receipt.durationLabel}`,
     `Entrée : ${formatTimeShort(receipt.startedAt)}`,
     `Sortie prévue : ${formatTimeShort(receipt.endedAt)}`,
-    `Total : ${formatFCFA(receipt.amount)} (${receipt.paymentMethod || 'Espèces'})`,
+    fneActive && fneTax
+      ? `HT : ${formatFCFA(fneTax.ht)} · TVA ${fneTax.taxRatePercent}% : ${formatFCFA(fneTax.tva)} · TTC : ${formatFCFA(fneTax.ttc)} (${paymentDisplay})`
+      : `Total : ${formatFCFA(receipt.amount)} (${paymentDisplay})`,
     remaining > 0 ? `Payé / Acompte : ${formatFCFA(paid)} · Reste : ${formatFCFA(remaining)}` : '',
     receipt.cashierName ? `Servi par : ${receipt.cashierName}` : '',
     hasWifi
@@ -143,8 +211,17 @@ export function SimpleReceiptModal({
               {settings.hotelPhone && (
                 <p className="text-[10px] text-[#4B5563]">Tél : {settings.hotelPhone}</p>
               )}
-              <p className="text-[10px] uppercase tracking-widest text-[#6B7280] mt-1.5">
-                Reçu de séjour
+              {fneActive && (
+                <div className="text-[9px] text-[#4B5563] mt-1 space-y-0.5">
+                  {settings.fne.ncc && <p>NCC : {settings.fne.ncc}</p>}
+                  {settings.fne.rccm && <p>RCCM : {settings.fne.rccm}</p>}
+                  <p>
+                    {settings.fne.regimeFiscal} · {settings.fne.pointOfSale}
+                  </p>
+                </div>
+              )}
+              <p className="text-[10px] uppercase tracking-widest text-[#6B7280] mt-1.5 font-semibold">
+                {fneActive ? 'Facture Normalisée (FNE)' : 'Reçu de séjour'}
               </p>
             </div>
 
@@ -153,6 +230,20 @@ export function SimpleReceiptModal({
                 <span className="text-[#6B7280]">N°</span>
                 <span className="font-semibold">{receipt.receiptNumber}</span>
               </div>
+              {fneActive && receipt.fneReference && (
+                <>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[#6B7280]">Réf. FNE</span>
+                    <span className="font-semibold text-[10px]">{receipt.fneReference}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[#6B7280]">Type</span>
+                    <span className="font-semibold">
+                      {receipt.fneInvoiceType || settings.fne.defaultInvoiceType}
+                    </span>
+                  </div>
+                </>
+              )}
               <div className="flex justify-between gap-2">
                 <span className="text-[#6B7280]">Date</span>
                 <span>{formatDateTime(receipt.startedAt)}</span>
@@ -167,6 +258,12 @@ export function SimpleReceiptModal({
                 <span className="text-[#6B7280]">Client</span>
                 <span className="truncate max-w-[165px] text-right">{receipt.guestName}</span>
               </div>
+              {receipt.clientNcc && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#6B7280]">NCC client</span>
+                  <span className="font-semibold">{receipt.clientNcc}</span>
+                </div>
+              )}
               {receipt.guestPhone && (
                 <div className="flex justify-between gap-2">
                   <span className="text-[#6B7280]">Tél</span>
@@ -196,14 +293,30 @@ export function SimpleReceiptModal({
               </div>
               <div className="flex justify-between gap-2">
                 <span className="text-[#6B7280]">Paiement</span>
-                <span>{receipt.paymentMethod || 'Espèces'}</span>
+                <span className="text-right">{paymentDisplay}</span>
               </div>
             </div>
 
             <div className="py-2.5 space-y-1 tabular-nums">
+              {fneActive && fneTax && (
+                <>
+                  <div className="flex justify-between gap-2 text-[10px]">
+                    <span className="text-[#6B7280]">Total HT</span>
+                    <span>{formatFCFA(fneTax.ht)}</span>
+                  </div>
+                  <div className="flex justify-between gap-2 text-[10px]">
+                    <span className="text-[#6B7280]">TVA ({fneTax.taxRatePercent}%)</span>
+                    <span>{formatFCFA(fneTax.tva)}</span>
+                  </div>
+                </>
+              )}
               <div className="flex items-baseline justify-between gap-2">
-                <span className="text-[11px] font-semibold uppercase">Total</span>
-                <span className="text-base font-bold text-[#111827]">{formatFCFA(receipt.amount)}</span>
+                <span className="text-[11px] font-semibold uppercase">
+                  {fneActive ? 'Total TTC' : 'Total'}
+                </span>
+                <span className="text-base font-bold text-[#111827]">
+                  {formatFCFA(fneActive && fneTax ? fneTax.ttc : receipt.amount)}
+                </span>
               </div>
               {remaining > 0 && (
                 <>
@@ -218,6 +331,19 @@ export function SimpleReceiptModal({
                 </>
               )}
             </div>
+
+            {fneQrUrl && (
+              <div className="border-t border-dashed border-[#CBD5E1] py-2.5 text-center space-y-1">
+                <img
+                  src={fneQrUrl}
+                  alt="QR code FNE"
+                  className="w-24 h-24 mx-auto border border-[#E5E7EB] rounded-lg p-1 bg-white"
+                />
+                <p className="text-[9px] text-[#4B5563]">
+                  Vérification FNE · {receipt.fneReference}
+                </p>
+              </div>
+            )}
 
             {hasWifi && (
               <div className="border-t border-dashed border-[#CBD5E1] py-2 text-center space-y-0.5">

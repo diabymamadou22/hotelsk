@@ -23,6 +23,7 @@ import {
   SimpleSettings,
   StayHistoryItem,
   buildWhatsAppHref,
+  formatPaymentLabel,
   getBalanceBreakdown,
   isSameLocalDay,
 } from '../../lib/simpleStore';
@@ -111,6 +112,8 @@ export function SimpleHistoryView({
         h.roomNumber.toLowerCase().includes(q) ||
         h.roomName.toLowerCase().includes(q) ||
         (h.receiptNumber || '').toLowerCase().includes(q) ||
+        (h.fneReference || '').toLowerCase().includes(q) ||
+        (h.paymentDetail || '').toLowerCase().includes(q) ||
         (h.cashierName || '').toLowerCase().includes(q)
       );
     });
@@ -161,6 +164,69 @@ export function SimpleHistoryView({
     return Array.from(map.values()).sort((a, b) => b.total - a.total)[0] || null;
   }, [filteredHistory]);
 
+  // Detailed payment method stats helper for Caisse
+  const computePaymentStats = (
+    sales: StayHistoryItem[],
+    exps: ExpenseItem[],
+    openingFloatVal: number
+  ) => {
+    let cashSales = 0;
+    let cashCount = 0;
+    let mobileSales = 0;
+    let mobileCount = 0;
+    let cardSales = 0;
+    let cardCount = 0;
+    let pendingDue = 0;
+    const mobileOps: Record<string, { amount: number; count: number }> = {};
+
+    for (const h of sales) {
+      const { paid, remaining } = getBalanceBreakdown(h.amount, h.depositAmount);
+      pendingDue += remaining;
+      if (h.paymentMethod === 'Mobile Money') {
+        mobileSales += paid;
+        mobileCount += 1;
+        const op = (h.paymentDetail || 'Non précisé').trim();
+        const prev = mobileOps[op] || { amount: 0, count: 0 };
+        mobileOps[op] = { amount: prev.amount + paid, count: prev.count + 1 };
+      } else if (h.paymentMethod === 'Carte') {
+        cardSales += paid;
+        cardCount += 1;
+      } else {
+        cashSales += paid;
+        cashCount += 1;
+      }
+    }
+
+    const cashExps = exps
+      .filter((e) => e.paymentMethod === 'Espèces')
+      .reduce((acc, e) => acc + e.amount, 0);
+    const mobileExps = exps
+      .filter((e) => e.paymentMethod === 'Mobile Money')
+      .reduce((acc, e) => acc + e.amount, 0);
+    const cardExps = exps
+      .filter((e) => e.paymentMethod === 'Carte')
+      .reduce((acc, e) => acc + e.amount, 0);
+
+    const totalCollected = cashSales + mobileSales + cardSales;
+    const expectedCash = openingFloatVal + cashSales - cashExps;
+    return {
+      cashSales,
+      cashCount,
+      mobileSales,
+      mobileCount,
+      cardSales,
+      cardCount,
+      cashExps,
+      mobileExps,
+      cardExps,
+      totalCollected,
+      pendingDue,
+      expectedCash,
+      mobileOps: Object.entries(mobileOps).sort((a, b) => b[1].amount - a[1].amount),
+      count: sales.length,
+    };
+  };
+
   // Open cash shift live math
   const openShift = cashShifts.find((s) => s.status === 'ouverte') || null;
   const shiftStats = useMemo(() => {
@@ -168,38 +234,30 @@ export function SimpleHistoryView({
     const openedMs = new Date(openShift.openedAt).getTime();
     const shiftSales = history.filter((h) => new Date(h.endedAt).getTime() >= openedMs);
     const shiftExps = expenses.filter((e) => new Date(e.createdAt).getTime() >= openedMs);
-    const cashSales = shiftSales
-      .filter((h) => !h.paymentMethod || h.paymentMethod === 'Espèces')
-      .reduce((acc, h) => acc + getBalanceBreakdown(h.amount, h.depositAmount).paid, 0);
-    const mobileSales = shiftSales
-      .filter((h) => h.paymentMethod === 'Mobile Money')
-      .reduce((acc, h) => acc + getBalanceBreakdown(h.amount, h.depositAmount).paid, 0);
-    const cardSales = shiftSales
-      .filter((h) => h.paymentMethod === 'Carte')
-      .reduce((acc, h) => acc + getBalanceBreakdown(h.amount, h.depositAmount).paid, 0);
-    const cashExps = shiftExps
-      .filter((e) => e.paymentMethod === 'Espèces')
-      .reduce((acc, e) => acc + e.amount, 0);
-    const expectedCash = openShift.openingFloat + cashSales - cashExps;
-    return { cashSales, mobileSales, cardSales, cashExps, expectedCash, count: shiftSales.length };
+    return computePaymentStats(shiftSales, shiftExps, openShift.openingFloat);
   }, [openShift, history, expenses]);
 
-  const todayCashPaid = todayItems
-    .filter((h) => !h.paymentMethod || h.paymentMethod === 'Espèces')
-    .reduce((acc, h) => acc + getBalanceBreakdown(h.amount, h.depositAmount).paid, 0);
-  const todayMobilePaid = todayItems
-    .filter((h) => h.paymentMethod === 'Mobile Money')
-    .reduce((acc, h) => acc + getBalanceBreakdown(h.amount, h.depositAmount).paid, 0);
-  const todayCardPaid = todayItems
-    .filter((h) => h.paymentMethod === 'Carte')
-    .reduce((acc, h) => acc + getBalanceBreakdown(h.amount, h.depositAmount).paid, 0);
+  const todayDayKey = new Date(nowMs).toDateString();
+  const todayPaymentStats = useMemo(() => {
+    const dayItems = history.filter((h) => isSameLocalDay(h.endedAt, nowMs));
+    const dayExps = expenses.filter((e) => isSameLocalDay(e.createdAt, nowMs));
+    return computePaymentStats(dayItems, dayExps, 0);
+  }, [history, expenses, todayDayKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const todayCashPaid = todayPaymentStats.cashSales;
+  const todayMobilePaid = todayPaymentStats.mobileSales;
+  const todayCardPaid = todayPaymentStats.cardSales;
 
   const todayLabel = new Date(nowMs).toLocaleDateString('fr-FR');
+  const todayMobileDetail =
+    todayPaymentStats.mobileOps.length > 0
+      ? ` (${todayPaymentStats.mobileOps.map(([op, info]) => `${op}: ${formatFCFA(info.amount)}`).join(', ')})`
+      : '';
   const dailySummaryMsg = [
     `Bilan du jour — ${settings.hotelName} (${todayLabel})`,
     `Passages : ${todayItems.length}`,
     `Espèces : ${formatFCFA(todayCashPaid)}`,
-    `Mobile Money : ${formatFCFA(todayMobilePaid)}`,
+    `Mobile Money : ${formatFCFA(todayMobilePaid)}${todayMobileDetail}`,
     `Carte : ${formatFCFA(todayCardPaid)}`,
     `Recettes : ${formatFCFA(todayRevenue)}`,
     todayExpensesTotal > 0 ? `Dépenses : -${formatFCFA(todayExpensesTotal)}` : '',
@@ -231,9 +289,12 @@ export function SimpleHistoryView({
       `historique-chambres-${new Date().toISOString().slice(0, 10)}.csv`,
       [
         'N° Reçu',
+        'Réf. FNE',
+        'Type FNE',
         'Chambre',
         'Nom',
         'Client',
+        'NCC client',
         'Téléphone',
         'Durée',
         'Paiement',
@@ -245,12 +306,15 @@ export function SimpleHistoryView({
       ],
       filteredHistory.map((h) => [
         h.receiptNumber || '',
+        h.fneReference || '',
+        h.fneInvoiceType || '',
         h.roomNumber,
         h.roomName,
         h.guestName,
+        h.clientNcc || '',
         h.guestPhone || '',
         h.durationLabel,
-        h.paymentMethod || 'Espèces',
+        formatPaymentLabel(h.paymentMethod, h.paymentDetail),
         getBalanceBreakdown(h.amount, h.depositAmount).paid,
         h.amount,
         h.cashierName || '',
@@ -524,6 +588,7 @@ export function SimpleHistoryView({
                           </div>
                           <p className="font-mono text-[10px] text-[#9CA3AF]">
                             {item.receiptNumber || `REC-${item.id.slice(-4).toUpperCase()}`}
+                            {item.fneReference ? ` · ${item.fneReference}` : ''}
                             {item.cashierName ? ` · ${item.cashierName}` : ''}
                           </p>
                         </td>
@@ -554,7 +619,7 @@ export function SimpleHistoryView({
                           {formatTimeShort(item.startedAt)} → {formatTimeShort(item.endedAt)}
                         </td>
                         <td className="py-3 px-3 text-xs text-[#4B5563]">
-                          <span>{item.paymentMethod || 'Espèces'}</span>
+                          <span>{formatPaymentLabel(item.paymentMethod, item.paymentDetail)}</span>
                           {remaining > 0 && (
                             <span className="block text-[10px] font-semibold text-[#DC2626] tabular-nums">
                               Reste {formatFCFA(remaining)}
@@ -583,6 +648,10 @@ export function SimpleHistoryView({
                                     ? { depositAmount: item.depositAmount }
                                     : {}),
                                   paymentMethod: item.paymentMethod || 'Espèces',
+                                  ...(item.paymentDetail ? { paymentDetail: item.paymentDetail } : {}),
+                                  ...(item.fneReference ? { fneReference: item.fneReference } : {}),
+                                  ...(item.fneInvoiceType ? { fneInvoiceType: item.fneInvoiceType } : {}),
+                                  ...(item.clientNcc ? { clientNcc: item.clientNcc } : {}),
                                   ...(item.cashierName ? { cashierName: item.cashierName } : {}),
                                   statusLabel: 'Terminé',
                                 })
@@ -726,6 +795,129 @@ export function SimpleHistoryView({
       {/* CAISSE / SHIFTS TAB */}
       {subTab === 'caisse' && (
         <div className="space-y-4">
+          {(() => {
+            const detail = shiftStats || todayPaymentStats;
+            const total = Math.max(1, detail.totalCollected);
+            const cashPct = detail.totalCollected > 0 ? Math.round((detail.cashSales / total) * 100) : 0;
+            const mobilePct = detail.totalCollected > 0 ? Math.round((detail.mobileSales / total) * 100) : 0;
+            const cardPct = detail.totalCollected > 0 ? Math.max(0, 100 - cashPct - mobilePct) : 0;
+
+            return (
+              <div className="bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-display text-base font-semibold text-[#111827]">
+                      Détail des modes de paiement ({openShift ? 'session en cours' : 'aujourd’hui'})
+                    </h3>
+                    <p className="text-xs text-[#6B7280] mt-0.5 tabular-nums">
+                      Total encaissé : <strong className="text-[#111827]">{formatFCFA(detail.totalCollected)}</strong>
+                      {' · '}
+                      {detail.count} passage{detail.count > 1 ? 's' : ''}
+                      {detail.pendingDue > 0 && (
+                        <span className="text-[#DC2626] font-semibold">
+                          {' · '}Reste dû : {formatFCFA(detail.pendingDue)}
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Proportional stacked bar */}
+                {detail.totalCollected > 0 && (
+                  <div className="h-2.5 w-full rounded-full bg-[#F1F5F9] overflow-hidden flex">
+                    {detail.cashSales > 0 && (
+                      <div
+                        className="bg-[#059669] h-full"
+                        style={{ width: `${cashPct}%` }}
+                        title={`Espèces : ${cashPct}%`}
+                      />
+                    )}
+                    {detail.mobileSales > 0 && (
+                      <div
+                        className="bg-[#D97706] h-full"
+                        style={{ width: `${mobilePct}%` }}
+                        title={`Mobile Money : ${mobilePct}%`}
+                      />
+                    )}
+                    {detail.cardSales > 0 && (
+                      <div
+                        className="bg-[#2563EB] h-full"
+                        style={{ width: `${cardPct}%` }}
+                        title={`Carte : ${cardPct}%`}
+                      />
+                    )}
+                  </div>
+                )}
+
+                <div className="grid sm:grid-cols-3 gap-3 text-xs">
+                  {/* Espèces */}
+                  <div className="p-3.5 rounded-xl bg-[#ECFDF5]/60 border border-[#A7F3D0] space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[#065F46]">Espèces</span>
+                      <span className="text-[11px] font-mono text-[#047857] tabular-nums">
+                        {cashPct}% · {detail.cashCount} op.
+                      </span>
+                    </div>
+                    <p className="font-mono text-lg font-bold text-[#111827] tabular-nums">
+                      {formatFCFA(detail.cashSales)}
+                    </p>
+                    {detail.cashExps > 0 && (
+                      <p className="text-[11px] text-[#DC2626] tabular-nums">
+                        Dépenses espèces : -{formatFCFA(detail.cashExps)}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Mobile Money + Operators */}
+                  <div className="p-3.5 rounded-xl bg-[#FFFBEB]/80 border border-[#FDE68A] space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[#92400E]">Mobile Money</span>
+                      <span className="text-[11px] font-mono text-[#B45309] tabular-nums">
+                        {mobilePct}% · {detail.mobileCount} op.
+                      </span>
+                    </div>
+                    <p className="font-mono text-lg font-bold text-[#111827] tabular-nums">
+                      {formatFCFA(detail.mobileSales)}
+                    </p>
+                    {detail.mobileOps.length > 0 && (
+                      <div className="pt-1 border-t border-[#FDE68A]/70 space-y-0.5 text-[11px] text-[#78350F] tabular-nums">
+                        {detail.mobileOps.map(([op, info]) => (
+                          <div key={op} className="flex justify-between gap-2">
+                            <span>{op} ({info.count})</span>
+                            <span className="font-mono font-semibold">{formatFCFA(info.amount)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {detail.mobileExps > 0 && (
+                      <p className="text-[11px] text-[#DC2626] tabular-nums">
+                        Dépenses Mobile Money : -{formatFCFA(detail.mobileExps)}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Carte bancaire */}
+                  <div className="p-3.5 rounded-xl bg-[#EFF6FF]/80 border border-[#BFDBFE] space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[#1E40AF]">Carte bancaire</span>
+                      <span className="text-[11px] font-mono text-[#1D4ED8] tabular-nums">
+                        {cardPct}% · {detail.cardCount} op.
+                      </span>
+                    </div>
+                    <p className="font-mono text-lg font-bold text-[#111827] tabular-nums">
+                      {formatFCFA(detail.cardSales)}
+                    </p>
+                    {detail.cardExps > 0 && (
+                      <p className="text-[11px] text-[#DC2626] tabular-nums">
+                        Dépenses carte : -{formatFCFA(detail.cardExps)}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           {openShift && shiftStats ? (
             <div className="bg-white border border-[#BFDBFE] rounded-2xl p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -763,7 +955,7 @@ export function SimpleHistoryView({
                   </span>
                 </div>
                 <div className="p-3 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE]">
-                  <span className="text-[#1E40AF] font-medium block">Attendu en caisse</span>
+                  <span className="text-[#1E40AF] font-medium block">Attendu en tiroir</span>
                   <span className="font-mono text-base font-bold text-[#1D4ED8] tabular-nums">
                     {formatFCFA(shiftStats.expectedCash)}
                   </span>
@@ -870,28 +1062,72 @@ export function SimpleHistoryView({
                 .filter((s) => s.status === 'cloturee')
                 .map((s) => {
                   const diff = s.difference || 0;
+                  const opEntries = Object.entries(s.mobileBreakdown || {});
+                  const shiftMsg = [
+                    `Rapport de caisse — ${settings.hotelName}`,
+                    `Opérateur : ${s.openedBy}`,
+                    `Période : ${formatDateTime(s.openedAt)} → ${s.closedAt ? formatTimeShort(s.closedAt) : ''}`,
+                    `Fond initial : ${formatFCFA(s.openingFloat)}`,
+                    `Espèces : ${formatFCFA(s.cashSalesTotal)}`,
+                    `Mobile Money : ${formatFCFA(s.mobileMoneyTotal)}${
+                      opEntries.length > 0
+                        ? ` (${opEntries.map(([k, v]) => `${k}: ${formatFCFA(v)}`).join(', ')})`
+                        : ''
+                    }`,
+                    `Carte : ${formatFCFA(s.cardTotal)}`,
+                    `Dépenses espèces : -${formatFCFA(s.expensesCashTotal)}`,
+                    `Attendu : ${formatFCFA(s.expectedCash)} · Compté : ${formatFCFA(s.countedCash || 0)}`,
+                    `Écart : ${diff > 0 ? '+' : ''}${formatFCFA(diff)}`,
+                    s.notes ? `Note : ${s.notes}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join('\n');
+                  const shiftWaHref =
+                    hotelDigits.length >= 6
+                      ? buildWhatsAppHref(settings.hotelPhone, shiftMsg)
+                      : `https://wa.me/?text=${encodeURIComponent(shiftMsg)}`;
                   return (
-                    <div key={s.id} className="px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <div>
+                    <div key={s.id} className="px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                      <div className="space-y-0.5">
                         <p className="font-semibold text-[#111827]">
                           {s.openedBy} · {formatDateTime(s.openedAt)} → {s.closedAt ? formatTimeShort(s.closedAt) : ''}
                         </p>
+                        <p className="text-[#4B5563] tabular-nums">
+                          Espèces {formatFCFA(s.cashSalesTotal)} · Mobile Money {formatFCFA(s.mobileMoneyTotal)} · Carte {formatFCFA(s.cardTotal)}
+                          {s.expensesCashTotal > 0 ? ` · Dép. esp. -${formatFCFA(s.expensesCashTotal)}` : ''}
+                        </p>
+                        {opEntries.length > 0 && (
+                          <p className="text-[11px] text-[#6B7280] tabular-nums">
+                            Détail Mobile Money : {opEntries.map(([k, v]) => `${k} ${formatFCFA(v)}`).join(' · ')}
+                          </p>
+                        )}
                         <p className="text-[#6B7280] tabular-nums">
                           Fond {formatFCFA(s.openingFloat)} · Attendu {formatFCFA(s.expectedCash)} · Compté {formatFCFA(s.countedCash || 0)}
                           {s.notes ? ` · ${s.notes}` : ''}
                         </p>
                       </div>
-                      <span
-                        className={`font-mono font-bold tabular-nums ${
-                          diff === 0
-                            ? 'text-[#059669]'
-                            : diff > 0
-                            ? 'text-[#2563EB]'
-                            : 'text-[#DC2626]'
-                        }`}
-                      >
-                        Écart : {diff > 0 ? '+' : ''}{formatFCFA(diff)}
-                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          className={`font-mono font-bold tabular-nums whitespace-nowrap ${
+                            diff === 0
+                              ? 'text-[#059669]'
+                              : diff > 0
+                              ? 'text-[#2563EB]'
+                              : 'text-[#DC2626]'
+                          }`}
+                        >
+                          Écart : {diff > 0 ? '+' : ''}{formatFCFA(diff)}
+                        </span>
+                        <a
+                          href={shiftWaHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="Envoyer ce rapport de caisse sur WhatsApp"
+                          className="w-8 h-8 rounded-lg border border-[#BBF7D0] bg-[#F0FDF4] hover:bg-[#DCFCE7] inline-flex items-center justify-center text-[#15803D]"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                        </a>
+                      </div>
                     </div>
                   );
                 })

@@ -53,6 +53,7 @@ import {
   CashShift,
   ClientProfile,
   ExpenseItem,
+  FneInvoiceType,
   PaymentMethodSimple,
   SimpleReservation,
   SimpleRoom,
@@ -64,6 +65,7 @@ import {
   buildWhatsAppHref,
   computeAdjustedRoomPrice,
   createAuditEntry,
+  formatFneReference,
   formatTimerHMS,
   generateReceiptNumber,
   getBalanceBreakdown,
@@ -525,6 +527,10 @@ export function RoomBoardApp() {
     amount: stay.amount,
     ...(stay.depositAmount !== undefined ? { depositAmount: stay.depositAmount } : {}),
     paymentMethod: stay.paymentMethod || 'Espèces',
+    ...(stay.paymentDetail ? { paymentDetail: stay.paymentDetail } : {}),
+    ...(stay.fneReference ? { fneReference: stay.fneReference } : {}),
+    ...(stay.fneInvoiceType ? { fneInvoiceType: stay.fneInvoiceType } : {}),
+    ...(stay.clientNcc ? { clientNcc: stay.clientNcc } : {}),
     ...(stay.cashierName ? { cashierName: stay.cashierName } : {}),
     statusLabel: 'En cours',
   });
@@ -557,14 +563,26 @@ export function RoomBoardApp() {
     amount: number;
     depositAmount?: number;
     paymentMethod?: PaymentMethodSimple;
+    paymentDetail?: string;
+    fneInvoiceType?: FneInvoiceType;
+    clientNcc?: string;
     notes?: string;
     appliedPricingNote?: string;
     openReceiptAfter?: boolean;
   }) => {
     const now = new Date();
+    const nowIso = now.toISOString();
     const endsAt = new Date(now.getTime() + payload.durationMinutes * 60 * 1000).toISOString();
     const seq = Math.max(1, state.settings.nextReceiptSeq || 1);
     const receiptNumber = generateReceiptNumber(seq);
+    const fneEnabled = Boolean(state.settings.fne?.enabled);
+    const fneSeq = Math.max(1, state.settings.fne?.nextFneSeq || 1);
+    const fneReference = fneEnabled
+      ? formatFneReference(state.settings.fne.establishmentCode, fneSeq, nowIso)
+      : undefined;
+    const fneInvoiceType = fneEnabled
+      ? payload.fneInvoiceType || state.settings.fne.defaultInvoiceType
+      : undefined;
     const depositAmount =
       payload.depositAmount !== undefined ? Math.max(0, payload.depositAmount) : payload.amount;
     const newStay: ActiveStay = {
@@ -577,11 +595,15 @@ export function RoomBoardApp() {
       ...(payload.guestPhone ? { guestPhone: payload.guestPhone } : {}),
       durationMinutes: payload.durationMinutes,
       durationLabel: payload.durationLabel,
-      startedAt: now.toISOString(),
+      startedAt: nowIso,
       endsAt,
       amount: payload.amount,
       depositAmount,
       paymentMethod: payload.paymentMethod || state.settings.defaultPaymentMethod || 'Espèces',
+      ...(payload.paymentDetail ? { paymentDetail: payload.paymentDetail } : {}),
+      ...(fneReference ? { fneReference } : {}),
+      ...(fneInvoiceType ? { fneInvoiceType } : {}),
+      ...(payload.clientNcc ? { clientNcc: payload.clientNcc } : {}),
       ...(payload.notes ? { notes: payload.notes } : {}),
       cashierName: staffSession.name,
       alertDismissed: false,
@@ -593,6 +615,14 @@ export function RoomBoardApp() {
       settings: {
         ...prev.settings,
         nextReceiptSeq: Math.max(seq + 1, (prev.settings.nextReceiptSeq || 1) + 1),
+        ...(fneEnabled
+          ? {
+              fne: {
+                ...prev.settings.fne,
+                nextFneSeq: Math.max(fneSeq + 1, (prev.settings.fne.nextFneSeq || 1) + 1),
+              },
+            }
+          : {}),
       },
       rooms: prev.rooms.map((r) =>
         r.id === payload.room.id
@@ -842,6 +872,10 @@ export function RoomBoardApp() {
           amount: stay.amount,
           ...(stay.depositAmount !== undefined ? { depositAmount: stay.depositAmount } : {}),
           paymentMethod: stay.paymentMethod || 'Espèces',
+          ...(stay.paymentDetail ? { paymentDetail: stay.paymentDetail } : {}),
+          ...(stay.fneReference ? { fneReference: stay.fneReference } : {}),
+          ...(stay.fneInvoiceType ? { fneInvoiceType: stay.fneInvoiceType } : {}),
+          ...(stay.clientNcc ? { clientNcc: stay.clientNcc } : {}),
           ...(stay.notes ? { notes: stay.notes } : {}),
           cashierName: stay.cashierName || staffSession.name,
           extensions: stay.extensionsCount ?? (stay.durationLabel.match(/\+/g) || []).length,
@@ -1203,11 +1237,18 @@ export function RoomBoardApp() {
       let cashSalesTotal = 0;
       let mobileMoneyTotal = 0;
       let cardTotal = 0;
+      const mobileBreakdown: Record<string, number> = {};
       for (const h of shiftHistory) {
         const paid = getBalanceBreakdown(h.amount, h.depositAmount).paid;
-        if (h.paymentMethod === 'Mobile Money') mobileMoneyTotal += paid;
-        else if (h.paymentMethod === 'Carte') cardTotal += paid;
-        else cashSalesTotal += paid;
+        if (h.paymentMethod === 'Mobile Money') {
+          mobileMoneyTotal += paid;
+          const op = (h.paymentDetail || 'Non précisé').trim();
+          mobileBreakdown[op] = (mobileBreakdown[op] || 0) + paid;
+        } else if (h.paymentMethod === 'Carte') {
+          cardTotal += paid;
+        } else {
+          cashSalesTotal += paid;
+        }
       }
       const expensesCashTotal = shiftExpenses
         .filter((e) => e.paymentMethod === 'Espèces')
@@ -1230,6 +1271,7 @@ export function RoomBoardApp() {
                 mobileMoneyTotal,
                 cardTotal,
                 expensesCashTotal,
+                ...(Object.keys(mobileBreakdown).length > 0 ? { mobileBreakdown } : {}),
                 ...(notes.trim() ? { notes: notes.trim() } : {}),
               }
             : s
@@ -2436,6 +2478,7 @@ export function RoomBoardApp() {
         clients={clients}
         defaultPaymentMethod={state.settings.defaultPaymentMethod}
         pricingRules={state.settings.pricingRules}
+        fneSettings={state.settings.fne}
         preselectedRoomId={preselectedRoomId}
         onClose={() => setCheckInOpen(false)}
         onConfirm={handleCheckIn}

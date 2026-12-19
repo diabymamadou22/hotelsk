@@ -5,11 +5,15 @@ import { formatFCFA, formatTimeShort } from '../../lib/format';
 import {
   AggregatedClient,
   DURATION_PRESETS,
+  FneInvoiceType,
+  FneSettings,
+  MOBILE_MONEY_OPERATORS,
   PaymentMethodSimple,
   PricingRules,
   SimpleRoom,
   calculateRoomPrice,
   computeAdjustedRoomPrice,
+  computeFneTaxBreakdown,
   formatDurationFrench,
   normalizePhoneKey,
 } from '../../lib/simpleStore';
@@ -20,6 +24,7 @@ export function CheckInDialog({
   clients = [],
   defaultPaymentMethod = 'Espèces',
   pricingRules,
+  fneSettings,
   preselectedRoomId,
   onClose,
   onConfirm,
@@ -29,6 +34,7 @@ export function CheckInDialog({
   clients?: AggregatedClient[];
   defaultPaymentMethod?: PaymentMethodSimple;
   pricingRules?: PricingRules;
+  fneSettings?: FneSettings;
   preselectedRoomId: string | null;
   onClose: () => void;
   onConfirm: (payload: {
@@ -40,6 +46,9 @@ export function CheckInDialog({
     amount: number;
     depositAmount: number;
     paymentMethod: PaymentMethodSimple;
+    paymentDetail?: string;
+    fneInvoiceType?: FneInvoiceType;
+    clientNcc?: string;
     notes?: string;
     appliedPricingNote?: string;
     openReceiptAfter: boolean;
@@ -56,6 +65,11 @@ export function CheckInDialog({
   const [customDeposit, setCustomDeposit] = useState('');
   const [notes, setNotes] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodSimple>(defaultPaymentMethod);
+  const [paymentDetail, setPaymentDetail] = useState('Wave');
+  const [fneInvoiceType, setFneInvoiceType] = useState<FneInvoiceType>(
+    fneSettings?.defaultInvoiceType || 'B2C'
+  );
+  const [clientNcc, setClientNcc] = useState('');
   const [openReceiptAfter, setOpenReceiptAfter] = useState(true);
 
   useEffect(() => {
@@ -72,8 +86,11 @@ export function CheckInDialog({
     setCustomDeposit('');
     setNotes('');
     setPaymentMethod(defaultPaymentMethod);
+    setPaymentDetail('Wave');
+    setFneInvoiceType(fneSettings?.defaultInvoiceType || 'B2C');
+    setClientNcc('');
     setOpenReceiptAfter(true);
-  }, [open, preselectedRoomId, defaultPaymentMethod]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, preselectedRoomId, defaultPaymentMethod, fneSettings?.defaultInvoiceType]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const matchedClient = useMemo(() => {
     const key = normalizePhoneKey(guestPhone);
@@ -112,11 +129,22 @@ export function CheckInDialog({
   });
   const autoAmount = pricingAdjusted.finalPrice;
   const displayedAmount = customAmount !== '' ? Math.max(0, Number(customAmount) || 0) : autoAmount;
+  const fneTaxPreview = fneSettings?.enabled
+    ? computeFneTaxBreakdown(
+        displayedAmount,
+        fneSettings.taxRatePercent,
+        fneSettings.priceIncludesTax
+      )
+    : null;
+  const finalAmount =
+    fneSettings?.enabled && !fneSettings.priceIncludesTax && fneTaxPreview
+      ? fneTaxPreview.ttc
+      : displayedAmount;
   const displayedDeposit =
     customDeposit !== ''
-      ? Math.max(0, Math.min(displayedAmount, Number(customDeposit) || 0))
-      : displayedAmount;
-  const remaining = Math.max(0, displayedAmount - displayedDeposit);
+      ? Math.max(0, Math.min(finalAmount, Number(customDeposit) || 0))
+      : finalAmount;
+  const remaining = Math.max(0, finalAmount - displayedDeposit);
 
   const now = new Date();
   const projectedEnd = new Date(now.getTime() + durationMinutes * 60 * 1000).toISOString();
@@ -135,9 +163,12 @@ export function CheckInDialog({
       ...(guestPhone.trim() ? { guestPhone: guestPhone.trim() } : {}),
       durationMinutes,
       durationLabel,
-      amount: displayedAmount,
+      amount: finalAmount,
       depositAmount: displayedDeposit,
       paymentMethod,
+      ...(paymentMethod === 'Mobile Money' && paymentDetail ? { paymentDetail } : {}),
+      ...(fneSettings?.enabled ? { fneInvoiceType } : {}),
+      ...(fneSettings?.enabled && clientNcc.trim() ? { clientNcc: clientNcc.trim().toUpperCase() } : {}),
       ...(notes.trim() ? { notes: notes.trim() } : {}),
       ...(appliedPricingNote ? { appliedPricingNote } : {}),
       openReceiptAfter,
@@ -398,7 +429,7 @@ export function CheckInDialog({
                 <input
                   type="number"
                   min={0}
-                  value={customDeposit !== '' ? customDeposit : String(displayedAmount)}
+                  value={customDeposit !== '' ? customDeposit : String(finalAmount)}
                   onChange={(e) => setCustomDeposit(e.target.value)}
                   className="w-full h-10 px-2.5 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono text-[#111827] tabular-nums focus:bg-white focus:border-[#2563EB]"
                 />
@@ -416,6 +447,67 @@ export function CheckInDialog({
                 </select>
               </div>
             </div>
+
+            {paymentMethod === 'Mobile Money' && (
+              <div>
+                <label className="block text-xs font-medium text-[#374151] mb-1">
+                  Opérateur Mobile Money
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {MOBILE_MONEY_OPERATORS.map((op) => (
+                    <button
+                      key={op}
+                      type="button"
+                      onClick={() => setPaymentDetail(op)}
+                      className={`h-8 px-2.5 rounded-lg border text-xs font-medium transition-colors ${
+                        paymentDetail === op
+                          ? 'bg-[#111827] border-[#111827] text-white'
+                          : 'bg-[#F6F7F9] border-[#E5E7EB] text-[#374151] hover:bg-[#EFF1F5]'
+                      }`}
+                    >
+                      {op}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {fneSettings?.enabled && (
+              <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#111827]">
+                    Facture normalisée FNE
+                  </span>
+                  {fneTaxPreview && (
+                    <span className="text-[11px] font-mono text-[#4B5563] tabular-nums">
+                      HT {formatFCFA(fneTaxPreview.ht)} · TVA {fneTaxPreview.taxRatePercent}% ({formatFCFA(fneTaxPreview.tva)})
+                      {!fneSettings.priceIncludesTax ? ` · TTC ${formatFCFA(fneTaxPreview.ttc)}` : ''}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    value={fneInvoiceType}
+                    onChange={(e) => setFneInvoiceType(e.target.value as FneInvoiceType)}
+                    aria-label="Type de facture FNE"
+                    className="h-9 px-2.5 rounded-lg bg-white border border-[#E5E7EB] text-xs"
+                  >
+                    <option value="B2C">B2C — Particulier</option>
+                    <option value="B2B">B2B — Entreprise</option>
+                    <option value="B2G">B2G — État</option>
+                    <option value="B2F">B2F — Étranger</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={clientNcc}
+                    onChange={(e) => setClientNcc(e.target.value.toUpperCase())}
+                    placeholder={fneInvoiceType === 'B2B' ? 'NCC client (recommandé)' : 'NCC client (optionnel)'}
+                    maxLength={32}
+                    className="h-9 px-2.5 rounded-lg bg-white border border-[#E5E7EB] text-xs font-mono uppercase"
+                  />
+                </div>
+              </div>
+            )}
 
             {remaining > 0 && (
               <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] text-xs tabular-nums">

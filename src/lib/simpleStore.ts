@@ -27,6 +27,15 @@ export interface SimpleRoom {
 }
 
 export type PaymentMethodSimple = 'Espèces' | 'Mobile Money' | 'Carte';
+export type MobileMoneyOperator = 'Wave' | 'Orange Money' | 'MTN MoMo' | 'Moov Money' | 'Autre';
+export const MOBILE_MONEY_OPERATORS: MobileMoneyOperator[] = [
+  'Wave',
+  'Orange Money',
+  'MTN MoMo',
+  'Moov Money',
+  'Autre',
+];
+export type FneInvoiceType = 'B2C' | 'B2B' | 'B2G' | 'B2F';
 
 export interface ActiveStay {
   id: string;
@@ -43,6 +52,12 @@ export interface ActiveStay {
   amount: number;
   depositAmount?: number;
   paymentMethod?: PaymentMethodSimple;
+  /** Optional sub-method (e.g. Wave, Orange Money, MTN MoMo, Moov Money). */
+  paymentDetail?: string;
+  /** Optional normalized electronic invoice reference (FNE). */
+  fneReference?: string;
+  fneInvoiceType?: FneInvoiceType;
+  clientNcc?: string;
   notes?: string;
   cashierName?: string;
   /** True once user acknowledged/snoozed the expiration alert modal. */
@@ -69,6 +84,10 @@ export interface StayHistoryItem {
   amount: number;
   depositAmount?: number;
   paymentMethod?: PaymentMethodSimple;
+  paymentDetail?: string;
+  fneReference?: string;
+  fneInvoiceType?: FneInvoiceType;
+  clientNcc?: string;
   notes?: string;
   cashierName?: string;
   extensions: number;
@@ -134,6 +153,8 @@ export interface CashShift {
   mobileMoneyTotal: number;
   cardTotal: number;
   expensesCashTotal: number;
+  /** Optional Mobile Money operator breakdown saved at shift close. */
+  mobileBreakdown?: Record<string, number>;
   notes?: string;
   status: 'ouverte' | 'cloturee';
 }
@@ -200,6 +221,34 @@ export const DEFAULT_PRICING_RULES: PricingRules = {
   loyaltyPercent: 10,
 };
 
+export interface FneSettings {
+  enabled: boolean;
+  ncc: string;
+  rccm: string;
+  regimeFiscal: string;
+  pointOfSale: string;
+  establishmentCode: string;
+  taxRatePercent: number;
+  priceIncludesTax: boolean;
+  defaultInvoiceType: FneInvoiceType;
+  showQrOnReceipt: boolean;
+  nextFneSeq: number;
+}
+
+export const DEFAULT_FNE_SETTINGS: FneSettings = {
+  enabled: false,
+  ncc: '',
+  rccm: '',
+  regimeFiscal: 'Réel simplifié',
+  pointOfSale: 'Caisse principale',
+  establishmentCode: 'ABJ-01',
+  taxRatePercent: 18,
+  priceIncludesTax: true,
+  defaultInvoiceType: 'B2C',
+  showQrOnReceipt: true,
+  nextFneSeq: 1,
+};
+
 export interface SimpleSettings {
   hotelName: string;
   hotelPhone: string;
@@ -230,6 +279,8 @@ export interface SimpleSettings {
   defaultCleaningMinutes: number;
   /** Dynamic weekend / night / loyalty pricing rules. */
   pricingRules: PricingRules;
+  /** Electronic normalized invoice (FNE) configuration. */
+  fne: FneSettings;
   /** Connected Firestore hotel/owner UID when cloud sync is active. */
   cloudHotelId?: string;
   /** Last successful cloud sync ISO timestamp. */
@@ -274,6 +325,7 @@ export const DEFAULT_SIMPLE_SETTINGS: SimpleSettings = {
   cleaningStaffNames: ['Fatou', 'Mariam', 'Awa'],
   defaultCleaningMinutes: 20,
   pricingRules: DEFAULT_PRICING_RULES,
+  fne: DEFAULT_FNE_SETTINGS,
 };
 
 export interface DurationPreset {
@@ -562,6 +614,39 @@ function hydrateSimpleState(parsed: Partial<SimpleState>): SimpleState {
         ? Math.min(180, Math.floor(parsed.settings.defaultCleaningMinutes))
         : DEFAULT_SIMPLE_SETTINGS.defaultCleaningMinutes,
     pricingRules,
+    fne: {
+      ...DEFAULT_FNE_SETTINGS,
+      ...(parsed.settings?.fne || {}),
+      enabled: Boolean(parsed.settings?.fne?.enabled),
+      ncc: parsed.settings?.fne?.ncc ?? '',
+      rccm: parsed.settings?.fne?.rccm ?? '',
+      regimeFiscal: parsed.settings?.fne?.regimeFiscal ?? DEFAULT_FNE_SETTINGS.regimeFiscal,
+      pointOfSale: parsed.settings?.fne?.pointOfSale ?? DEFAULT_FNE_SETTINGS.pointOfSale,
+      establishmentCode:
+        parsed.settings?.fne?.establishmentCode ?? DEFAULT_FNE_SETTINGS.establishmentCode,
+      taxRatePercent: Math.max(
+        0,
+        Math.min(50, Number(parsed.settings?.fne?.taxRatePercent ?? DEFAULT_FNE_SETTINGS.taxRatePercent))
+      ),
+      priceIncludesTax:
+        typeof parsed.settings?.fne?.priceIncludesTax === 'boolean'
+          ? parsed.settings.fne.priceIncludesTax
+          : DEFAULT_FNE_SETTINGS.priceIncludesTax,
+      defaultInvoiceType: ['B2C', 'B2B', 'B2G', 'B2F'].includes(
+        String(parsed.settings?.fne?.defaultInvoiceType)
+      )
+        ? (parsed.settings!.fne!.defaultInvoiceType as FneInvoiceType)
+        : DEFAULT_FNE_SETTINGS.defaultInvoiceType,
+      showQrOnReceipt:
+        typeof parsed.settings?.fne?.showQrOnReceipt === 'boolean'
+          ? parsed.settings.fne.showQrOnReceipt
+          : DEFAULT_FNE_SETTINGS.showQrOnReceipt,
+      nextFneSeq:
+        typeof parsed.settings?.fne?.nextFneSeq === 'number' &&
+        parsed.settings.fne.nextFneSeq >= 1
+          ? Math.floor(parsed.settings.fne.nextFneSeq)
+          : 1,
+    },
   };
 
   return {
@@ -715,6 +800,53 @@ export function computeAdjustedRoomPrice(params: {
 
   const finalPrice = Math.max(0, Math.round((base * multiplier) / 100) * 100);
   return { basePrice: base, finalPrice, appliedRules };
+}
+
+/** Computes HT / TVA / TTC breakdown for normalized FNE receipts. */
+export function computeFneTaxBreakdown(
+  amount: number,
+  taxRatePercent: number,
+  priceIncludesTax: boolean
+): {
+  ht: number;
+  tva: number;
+  ttc: number;
+  taxRatePercent: number;
+} {
+  const safeAmount = Math.max(0, Math.round(amount || 0));
+  const rate = Math.max(0, Math.min(50, Number(taxRatePercent) || 0));
+  if (rate <= 0) {
+    return { ht: safeAmount, tva: 0, ttc: safeAmount, taxRatePercent: 0 };
+  }
+  if (priceIncludesTax) {
+    const ht = Math.round(safeAmount / (1 + rate / 100));
+    const tva = Math.max(0, safeAmount - ht);
+    return { ht, tva, ttc: safeAmount, taxRatePercent: rate };
+  }
+  const tva = Math.round((safeAmount * rate) / 100);
+  return { ht: safeAmount, tva, ttc: safeAmount + tva, taxRatePercent: rate };
+}
+
+/** Generates a normalized sequential FNE invoice reference. */
+export function formatFneReference(
+  establishmentCode: string,
+  seq: number,
+  dateIso?: string
+): string {
+  const code = (establishmentCode || 'EST').replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 6) || 'EST';
+  const year = (dateIso ? new Date(dateIso) : new Date()).getFullYear();
+  const safeSeq = Math.max(1, Math.floor(seq || 1));
+  return `FNE-${code}-${year}-${String(safeSeq).padStart(5, '0')}`;
+}
+
+/** Formats payment method with optional Mobile Money operator detail. */
+export function formatPaymentLabel(
+  method?: PaymentMethodSimple,
+  detail?: string
+): string {
+  const base = method || 'Espèces';
+  if (detail && detail.trim()) return `${base} (${detail.trim()})`;
+  return base;
 }
 
 /** Creates a structured sensitive-action audit entry. */

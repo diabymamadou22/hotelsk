@@ -4,6 +4,7 @@ import {
   Cloud,
   CloudOff,
   Download,
+  FileText,
   Lock,
   Plus,
   RefreshCw,
@@ -24,11 +25,13 @@ import { formatDateTime, formatFCFA, safeId } from '../../lib/format';
 import { changePin, hashPin, isValidPinFormat } from '../../lib/pinAuth';
 import { BRAND_IMAGES } from '../../lib/seedData';
 import {
+  FneInvoiceType,
   PaymentMethodSimple,
   SimpleRoom,
   SimpleSettings,
   StaffMember,
   StaffRole,
+  formatFneReference,
   formatSequentialReceiptNumber,
 } from '../../lib/simpleStore';
 
@@ -720,6 +723,217 @@ export function SimpleSettingsView({
             />
           </label>
         </div>
+      </section>
+
+      {/* Electronic normalized invoicing (FNE) */}
+      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="font-display text-xl font-semibold text-[#111827] inline-flex items-center gap-2">
+              <FileText className="w-5 h-5 text-[#2563EB]" />
+              <span>Facturation électronique FNE</span>
+            </h2>
+            <p className="text-xs text-[#6B7280] mt-0.5">
+              Facture Normalisée Électronique : référence séquentielle FNE, NCC/RCCM, ventilation HT / TVA / TTC et QR code sur le ticket 80mm.
+            </p>
+          </div>
+          <SwitchToggle
+            checked={settings.fne.enabled}
+            onChange={(v) =>
+              onUpdateSettings({
+                fne: { ...settings.fne, enabled: v },
+              })
+            }
+            label="Activer la facturation électronique FNE"
+          />
+        </div>
+
+        {settings.fne.enabled && (
+          <div className="space-y-4 pt-3 border-t border-[#F1F5F9]">
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <label className="block">
+                <span className="block text-xs font-medium text-[#374151] mb-1">
+                  NCC de l’établissement
+                </span>
+                <input
+                  type="text"
+                  value={settings.fne.ncc}
+                  onChange={(e) =>
+                    onUpdateSettings({ fne: { ...settings.fne, ncc: e.target.value } })
+                  }
+                  placeholder="Ex. 1234567A"
+                  maxLength={32}
+                  className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono uppercase"
+                />
+              </label>
+              <label className="block">
+                <span className="block text-xs font-medium text-[#374151] mb-1">RCCM</span>
+                <input
+                  type="text"
+                  value={settings.fne.rccm}
+                  onChange={(e) =>
+                    onUpdateSettings({ fne: { ...settings.fne, rccm: e.target.value } })
+                  }
+                  placeholder="Ex. CI-ABJ-2026-B-0001"
+                  maxLength={48}
+                  className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono uppercase"
+                />
+              </label>
+              <label className="block">
+                <span className="block text-xs font-medium text-[#374151] mb-1">
+                  Régime fiscal
+                </span>
+                <select
+                  value={settings.fne.regimeFiscal}
+                  onChange={(e) =>
+                    onUpdateSettings({ fne: { ...settings.fne, regimeFiscal: e.target.value } })
+                  }
+                  className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm"
+                >
+                  <option value="Réel normal">Réel normal</option>
+                  <option value="Réel simplifié">Réel simplifié</option>
+                  <option value="Microentreprise">Microentreprise</option>
+                  <option value="Taxe d’État Entreprenant">Taxe d’État Entreprenant</option>
+                </select>
+              </label>
+              <label className="block">
+                <span className="block text-xs font-medium text-[#374151] mb-1">
+                  Point de vente
+                </span>
+                <input
+                  type="text"
+                  value={settings.fne.pointOfSale}
+                  onChange={(e) =>
+                    onUpdateSettings({ fne: { ...settings.fne, pointOfSale: e.target.value } })
+                  }
+                  placeholder="Caisse principale"
+                  maxLength={48}
+                  className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm"
+                />
+              </label>
+              <label className="block">
+                <span className="block text-xs font-medium text-[#374151] mb-1">
+                  Code établissement (réf. FNE)
+                </span>
+                <input
+                  type="text"
+                  value={settings.fne.establishmentCode}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      fne: {
+                        ...settings.fne,
+                        establishmentCode: e.target.value.toUpperCase().slice(0, 8),
+                      },
+                    })
+                  }
+                  placeholder="ABJ-01"
+                  className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono uppercase"
+                />
+              </label>
+              <label className="block">
+                <span className="block text-xs font-medium text-[#374151] mb-1">
+                  Type de facture par défaut
+                </span>
+                <select
+                  value={settings.fne.defaultInvoiceType}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      fne: { ...settings.fne, defaultInvoiceType: e.target.value as FneInvoiceType },
+                    })
+                  }
+                  className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm"
+                >
+                  <option value="B2C">B2C — Particulier</option>
+                  <option value="B2B">B2B — Entreprise (NCC)</option>
+                  <option value="B2G">B2G — État / Administration</option>
+                  <option value="B2F">B2F — Client étranger</option>
+                </select>
+              </label>
+              <label className="block">
+                <span className="block text-xs font-medium text-[#374151] mb-1">
+                  Taux TVA (%)
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={50}
+                  step={0.5}
+                  value={settings.fne.taxRatePercent}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      fne: {
+                        ...settings.fne,
+                        taxRatePercent: Math.max(0, Math.min(50, Number(e.target.value) || 0)),
+                      },
+                    })
+                  }
+                  className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono tabular-nums"
+                />
+              </label>
+              <label className="block sm:col-span-2">
+                <span className="block text-xs font-medium text-[#374151] mb-1">
+                  Prochaine référence FNE (
+                  {formatFneReference(settings.fne.establishmentCode, settings.fne.nextFneSeq)})
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  value={settings.fne.nextFneSeq}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      fne: {
+                        ...settings.fne,
+                        nextFneSeq: Math.max(1, Math.floor(Number(e.target.value) || 1)),
+                      },
+                    })
+                  }
+                  className="w-full sm:w-44 h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono tabular-nums"
+                />
+              </label>
+            </div>
+
+            <div className="space-y-3 pt-2 border-t border-[#F1F5F9]">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <p className="text-sm font-medium text-[#111827]">
+                    Les tarifs chambres sont TTC (TVA incluse)
+                  </p>
+                  <p className="text-xs text-[#6B7280]">
+                    Si désactivé, la TVA s’ajoute automatiquement au-dessus du tarif HT.
+                  </p>
+                </div>
+                <SwitchToggle
+                  checked={settings.fne.priceIncludesTax}
+                  onChange={(v) =>
+                    onUpdateSettings({ fne: { ...settings.fne, priceIncludesTax: v } })
+                  }
+                  label="Tarifs chambres TTC"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-4 pt-2 border-t border-[#F1F5F9]">
+                <div>
+                  <p className="text-sm font-medium text-[#111827]">
+                    Afficher le QR code FNE sur le ticket 80mm
+                  </p>
+                  <p className="text-xs text-[#6B7280]">
+                    Intègre la référence, le NCC, la date et les montants HT / TVA / TTC dans le QR.
+                  </p>
+                </div>
+                <SwitchToggle
+                  checked={settings.fne.showQrOnReceipt}
+                  onChange={(v) =>
+                    onUpdateSettings({ fne: { ...settings.fne, showQrOnReceipt: v } })
+                  }
+                  label="QR code FNE sur le ticket"
+                />
+              </div>
+            </div>
+
+            <p className="text-[11px] text-[#4B5563] bg-[#EFF6FF] border border-[#BFDBFE] rounded-xl px-3.5 py-2.5 leading-relaxed">
+              Les factures normalisées locales génèrent immédiatement la numérotation FNE, la ventilation HT / TVA / TTC et le QR code de vérification sur vos tickets 80mm sans exposer de clé API dans le navigateur.
+            </p>
+          </div>
+        )}
       </section>
 
       {/* Multi-staff team & PINs */}
