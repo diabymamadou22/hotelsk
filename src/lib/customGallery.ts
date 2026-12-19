@@ -161,3 +161,52 @@ export async function createCustomImageEntry(
   await saveCustomGalleryImage(entry);
   return entry;
 }
+
+const ROOM_GALLERIES_KEY = 'lecrin_room_galleries_v1';
+
+export type RoomGalleriesMap = Record<string, string[]>;
+
+export function loadRoomGalleries(): RoomGalleriesMap {
+  try {
+    const raw = localStorage.getItem(ROOM_GALLERIES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const clean: RoomGalleriesMap = {};
+    for (const [roomId, urls] of Object.entries(parsed as Record<string, unknown>)) {
+      if (Array.isArray(urls)) {
+        clean[roomId] = urls.filter((u): u is string => typeof u === 'string' && u.length > 0);
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export function saveRoomGalleries(map: RoomGalleriesMap): void {
+  try {
+    localStorage.setItem(ROOM_GALLERIES_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore quota restrictions
+  }
+}
+
+export function mergeRoomGallery(primaryUrl?: string, extraUrls?: string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  if (primaryUrl && primaryUrl.trim()) {
+    seen.add(primaryUrl);
+    result.push(primaryUrl);
+  }
+  if (extraUrls) {
+    for (const url of extraUrls) {
+      if (url && url.trim() && !seen.has(url)) {
+        seen.add(url);
+        result.push(url);
+      }
+    }
+  }
+  return result;
+}
+

@@ -32,14 +32,14 @@ export class ErrorBoundary extends React.Component<
         friendly = this.state.message;
       }
       return (
-        <div className="min-h-screen bg-[#0B0B0D] text-[#F5F2EB] flex items-center justify-center p-6">
-          <div className="max-w-md w-full bg-[#131317] border border-[#D4AF6A]/25 rounded-2xl p-8 text-center">
-            <h2 className="font-display text-3xl text-[#F5F2EB] mb-3">Incident détecté</h2>
-            <p className="text-sm text-[#A6A095] leading-relaxed mb-6">{friendly}</p>
+        <div className="min-h-screen bg-[#F6F7F9] text-[#111827] flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-white border border-[#E5E7EB] rounded-2xl p-8 text-center shadow-sm">
+            <h2 className="font-display text-2xl font-semibold text-[#111827] mb-2">Incident détecté</h2>
+            <p className="text-sm text-[#4B5563] leading-relaxed mb-6">{friendly}</p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="px-6 py-2.5 bg-[#D4AF6A] text-[#0B0B0D] text-sm font-semibold rounded-lg hover:bg-[#E4C585] transition-colors"
+              className="px-6 py-2.5 bg-[#111827] text-white text-sm font-medium rounded-xl hover:bg-[#1F2937] transition-colors cursor-pointer"
             >
               Recharger l’application
             </button>

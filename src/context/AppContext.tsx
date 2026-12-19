@@ -33,19 +33,26 @@ import {
 import { DEFAULT_SETTINGS, buildStarterLocalData, seedStarterEstablishment } from '../lib/seedData';
 import {
   CustomGalleryImage,
+  RoomGalleriesMap,
   createCustomImageEntry,
   extractCustomImageId,
   isCustomImageRef,
   loadCustomGalleryImages,
+  loadRoomGalleries,
+  mergeRoomGallery,
   removeCustomGalleryImage,
+  saveRoomGalleries,
 } from '../lib/customGallery';
 import {
+  PIN_ROLE_META,
+  PinRole,
   changePin,
-  getSessionPinUnlocked,
+  changeRolePin,
+  getSessionPinRole,
   isPinLockEnabled,
   setPinLockEnabled as persistPinLockEnabled,
-  setSessionPinUnlocked,
-  verifyPin,
+  setSessionPinRole,
+  verifyPinWithRole,
 } from '../lib/pinAuth';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
 import {
@@ -114,22 +121,33 @@ interface AppContextValue {
   isManager: boolean;
   isAuthenticated: boolean;
   isPinSession: boolean;
+  pinRole: PinRole | null;
   isLocked: boolean;
   pinLockEnabled: boolean;
   unlockWithPin: (pin: string) => Promise<boolean>;
   lockApp: () => void;
   updatePinCode: (currentPin: string, newPin: string) => Promise<{ ok: boolean; error?: string }>;
+  updateRolePin: (
+    role: PinRole,
+    authorizingPin: string,
+    newPin: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   togglePinLockEnabled: (enabled: boolean) => void;
   signIn: () => Promise<void>;
   logout: () => Promise<void>;
   authError: string | null;
 
-  // Custom Suite Gallery (IndexedDB + Firestore-safe short refs)
+  // Custom Suite Gallery (IndexedDB + Firestore-safe short refs) & Multi-photo room carousels
   customImages: CustomGalleryImage[];
+  roomGalleries: RoomGalleriesMap;
   uploadCustomImages: (files: FileList | File[], category?: string) => Promise<CustomGalleryImage[]>;
   deleteCustomImage: (img: CustomGalleryImage) => Promise<void>;
   resolveImageUrl: (url?: string) => string | undefined;
   assignRoomImage: (room: Room, imageUrl: string) => Promise<void>;
+  getRoomGallery: (room: Room) => string[];
+  addImageToRoomGallery: (room: Room, imageUrl: string) => Promise<void>;
+  removeImageFromRoomGallery: (room: Room, imageUrl: string) => Promise<void>;
+  setPrimaryRoomImage: (room: Room, imageUrl: string) => Promise<void>;
 
   // Connectivity & offline sync
   isOnline: boolean;
@@ -153,6 +171,7 @@ interface AppContextValue {
   cashSessions: CashSession[];
   activeCashSession: CashSession | null;
   invoices: Invoice[];
+  invoiceLinesById: Record<string, InvoiceLine[]>;
   customers: Customer[];
   warehouses: Warehouse[];
   stockItems: StockItem[];
@@ -231,9 +250,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [pinLockEnabled, setPinLockEnabledState] = useState<boolean>(() => isPinLockEnabled());
-  const [pinUnlocked, setPinUnlocked] = useState<boolean>(() => getSessionPinUnlocked());
-  const [isPinSession, setIsPinSession] = useState<boolean>(() => getSessionPinUnlocked());
+  const [pinRole, setPinRole] = useState<PinRole | null>(() => getSessionPinRole());
+  const [pinUnlocked, setPinUnlocked] = useState<boolean>(() => getSessionPinRole() !== null);
+  const [isPinSession, setIsPinSession] = useState<boolean>(() => getSessionPinRole() !== null);
   const [customImages, setCustomImages] = useState<CustomGalleryImage[]>([]);
+  const [roomGalleries, setRoomGalleries] = useState<RoomGalleriesMap>(() => loadRoomGalleries());
 
   const [route, setRoute] = useState<AppRoute>('dashboard');
   const [quickReserveOpen, setQuickReserveOpen] = useState(false);
@@ -249,6 +270,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [payments, setPayments] = useState<Payment[]>([]);
   const [cashSessions, setCashSessions] = useState<CashSession[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [invoiceLinesById, setInvoiceLinesById] = useState<Record<string, InvoiceLine[]>>({});
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [stockItems, setStockItems] = useState<StockItem[]>([]);
@@ -330,15 +352,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // Hydrate local PIN-mode state when operating via PIN without Google sign-in
   const loadLocalPinState = useCallback(() => {
+    const defaultLocalUsers: UserProfile[] = [
+      { uid: PIN_ROLE_META.super_admin.uid, displayName: PIN_ROLE_META.super_admin.displayName, role: 'super_admin', active: true },
+      { uid: PIN_ROLE_META.reception.uid, displayName: PIN_ROLE_META.reception.displayName, role: 'reception', active: true },
+      { uid: PIN_ROLE_META.menage.uid, displayName: PIN_ROLE_META.menage.displayName, role: 'menage', active: true },
+    ];
     try {
       const raw = localStorage.getItem('lecrin_local_state_v1');
       if (raw) {
         const parsed = JSON.parse(raw);
+        const starterLines = buildStarterLocalData('pin-admin', 'Direction (PIN)').invoiceLines;
         setRooms(parsed.rooms || []);
         setReservations(parsed.reservations || []);
         setPayments(parsed.payments || []);
         setCashSessions(parsed.cashSessions || []);
         setInvoices(parsed.invoices || []);
+        setInvoiceLinesById({ ...starterLines, ...(parsed.invoiceLinesById || {}) });
         setCustomers(parsed.customers || []);
         setWarehouses(parsed.warehouses || []);
         setStockItems(parsed.stockItems || []);
@@ -347,9 +376,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setNotifications(parsed.notifications || []);
         setAuditLogs(parsed.auditLogs || []);
         setSettings({ ...DEFAULT_SETTINGS, ...(parsed.settings || {}) });
-        setUsersList(parsed.usersList || [
-          { uid: 'pin-admin', displayName: 'Direction (PIN)', role: 'super_admin', active: true },
-        ]);
+        setUsersList(
+          Array.isArray(parsed.usersList) && parsed.usersList.length >= 1
+            ? parsed.usersList
+            : defaultLocalUsers
+        );
         return;
       }
     } catch {
@@ -361,6 +392,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setPayments(starter.payments);
     setCashSessions(starter.cashSessions);
     setInvoices(starter.invoices);
+    setInvoiceLinesById(starter.invoiceLines);
     setCustomers(starter.customers);
     setWarehouses(starter.warehouses);
     setStockItems(starter.stockItems);
@@ -369,7 +401,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setNotifications(starter.notifications);
     setAuditLogs(starter.auditLogs);
     setSettings(starter.settings);
-    setUsersList([{ uid: 'pin-admin', displayName: 'Direction (PIN)', role: 'super_admin', active: true }]);
+    setUsersList(defaultLocalUsers);
   }, []);
 
   const persistLocalSnapshot = useCallback(
@@ -382,6 +414,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           payments,
           cashSessions,
           invoices,
+          invoiceLinesById,
           customers,
           warehouses,
           stockItems,
@@ -405,6 +438,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       payments,
       cashSessions,
       invoices,
+      invoiceLinesById,
       customers,
       warehouses,
       stockItems,
@@ -468,17 +502,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           });
         }
       } else {
-        if (getSessionPinUnlocked()) {
+        const restoredRole = getSessionPinRole();
+        if (restoredRole) {
+          const meta = PIN_ROLE_META[restoredRole];
+          setPinRole(restoredRole);
           setIsPinSession(true);
           setPinUnlocked(true);
           setProfile({
-            uid: 'pin-admin',
-            displayName: 'Direction (PIN)',
-            role: 'super_admin',
+            uid: meta.uid,
+            displayName: meta.displayName,
+            role: restoredRole,
             active: true,
           });
+          if (restoredRole === 'menage') {
+            setRoute('staff_mobile');
+          }
           loadLocalPinState();
         } else {
+          setPinRole(null);
           setIsPinSession(false);
           setProfile(null);
           setRooms([]);
@@ -486,6 +527,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setPayments([]);
           setCashSessions([]);
           setInvoices([]);
+          setInvoiceLinesById({});
           setCustomers([]);
           setWarehouses([]);
           setStockItems([]);
@@ -502,7 +544,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [loadLocalPinState]);
 
   const isAdmin = useMemo(() => {
-    if (isPinSession && !user) return true;
+    if (isPinSession && !user) return profile?.role === 'super_admin';
     if (!user) return false;
     if (user.emailVerified && user.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase()) {
       return true;
@@ -684,8 +726,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     try {
       await signInWithPopup(auth, googleProvider);
       setIsPinSession(false);
+      setPinRole('super_admin');
       setPinUnlocked(true);
-      setSessionPinUnlocked(true);
+      setSessionPinRole('super_admin');
       pushToast('Connexion réussie', "Bienvenue dans l'espace L'Écrin.", 'success');
     } catch (err) {
       console.error('Sign in failed:', err);
@@ -695,28 +738,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const unlockWithPin = useCallback(
     async (pin: string) => {
-      const ok = await verifyPin(pin);
-      if (!ok) return false;
-      setSessionPinUnlocked(true);
+      const matchedRole = await verifyPinWithRole(pin);
+      if (!matchedRole) return false;
+      const meta = PIN_ROLE_META[matchedRole];
+      setSessionPinRole(matchedRole);
+      setPinRole(matchedRole);
       setPinUnlocked(true);
       if (!user) {
         setIsPinSession(true);
         setProfile({
-          uid: 'pin-admin',
-          displayName: 'Direction (PIN)',
-          role: 'super_admin',
+          uid: meta.uid,
+          displayName: meta.displayName,
+          role: matchedRole,
           active: true,
         });
         loadLocalPinState();
+        if (matchedRole === 'menage') {
+          setRoute('staff_mobile');
+        } else if (route === 'admin' && matchedRole !== 'super_admin') {
+          setRoute('dashboard');
+        }
       }
-      pushToast('Accès déverrouillé', user ? 'Session synchronisée prête.' : 'Mode Code PIN actif.', 'success');
+      pushToast(
+        'Accès déverrouillé',
+        user ? 'Session synchronisée prête.' : `Session ${meta.label} active (mode local).`,
+        'success'
+      );
       return true;
     },
-    [user, loadLocalPinState, pushToast]
+    [user, route, loadLocalPinState, pushToast]
   );
 
   const lockApp = useCallback(() => {
-    setSessionPinUnlocked(false);
+    setSessionPinRole(null);
+    setPinRole(null);
     setPinUnlocked(false);
     pushToast('Application verrouillée', 'Saisissez votre code PIN pour reprendre.', 'gold');
   }, [pushToast]);
@@ -725,7 +780,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (currentPin: string, newPin: string) => {
       const res = await changePin(currentPin, newPin);
       if (res.ok) {
-        pushToast('Code PIN modifié', 'Votre nouveau code PIN est actif immédiatement.', 'success');
+        pushToast('Code PIN modifié', 'Votre nouveau code PIN Direction est actif immédiatement.', 'success');
+      }
+      return res;
+    },
+    [pushToast]
+  );
+
+  const updateRolePin = useCallback(
+    async (targetRole: PinRole, authorizingPin: string, newPin: string) => {
+      const res = await changeRolePin(targetRole, authorizingPin, newPin);
+      if (res.ok) {
+        pushToast(
+          `Code PIN ${PIN_ROLE_META[targetRole].label} modifié`,
+          'Le nouveau code est actif immédiatement sur cet appareil.',
+          'success'
+        );
       }
       return res;
     },
@@ -748,7 +818,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const logout = useCallback(async () => {
-    setSessionPinUnlocked(false);
+    setSessionPinRole(null);
+    setPinRole(null);
     setPinUnlocked(false);
     setIsPinSession(false);
     if (user) {
@@ -811,15 +882,46 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (img: CustomGalleryImage) => {
       await removeCustomGalleryImage(img.id);
       setCustomImages((prev) => prev.filter((item) => item.id !== img.id));
+      setRoomGalleries((prev) => {
+        const next: RoomGalleriesMap = {};
+        let changed = false;
+        for (const [roomId, urls] of Object.entries(prev)) {
+          const filtered = urls.filter((u) => u !== img.ref);
+          if (filtered.length !== urls.length) changed = true;
+          if (filtered.length > 0) next[roomId] = filtered;
+        }
+        if (changed) saveRoomGalleries(next);
+        return changed ? next : prev;
+      });
       pushToast('Image supprimée', img.label, 'warning');
     },
     [pushToast]
   );
 
+  const getRoomGallery = useCallback(
+    (room: Room): string[] => mergeRoomGallery(room.imageUrl, roomGalleries[room.id]),
+    [roomGalleries]
+  );
+
   const writeAudit = useCallback(
     async (action: string, target: string, details?: string) => {
-      if (!user) return;
       const id = safeId('log');
+      if (!user) {
+        const nextLog: AuditLog = {
+          id,
+          action: sanitizeStr(action, 100),
+          target: sanitizeStr(target, 160),
+          ...(details ? { details: sanitizeStr(details, 400) } : {}),
+          actorUid: profile?.uid || 'pin-admin',
+          actorName: sanitizeStr(profile?.displayName || 'Direction (PIN)', 120),
+        };
+        setAuditLogs((prev) => {
+          const next = [nextLog, ...prev].slice(0, 100);
+          persistLocalSnapshot({ auditLogs: next });
+          return next;
+        });
+        return;
+      }
       try {
         await setDoc(doc(db, 'auditLogs', id), {
           id,
@@ -834,7 +936,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // Do not block main workflow on audit log failure
       }
     },
-    [user, profile]
+    [user, profile, persistLocalSnapshot]
   );
 
   const sendAppNotification = useCallback(
@@ -889,14 +991,59 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const initializeDemoData = useCallback(async () => {
-    if (!user) return;
+    if (!user) {
+      const starter = buildStarterLocalData(profile?.uid || 'pin-admin', profile?.displayName || 'Direction (PIN)');
+      const defaultLocalUsers: UserProfile[] = [
+        { uid: PIN_ROLE_META.super_admin.uid, displayName: PIN_ROLE_META.super_admin.displayName, role: 'super_admin', active: true },
+        { uid: PIN_ROLE_META.reception.uid, displayName: PIN_ROLE_META.reception.displayName, role: 'reception', active: true },
+        { uid: PIN_ROLE_META.menage.uid, displayName: PIN_ROLE_META.menage.displayName, role: 'menage', active: true },
+      ];
+      setRooms(starter.rooms);
+      setReservations(starter.reservations);
+      setPayments(starter.payments);
+      setCashSessions(starter.cashSessions);
+      setInvoices(starter.invoices);
+      setInvoiceLinesById(starter.invoiceLines);
+      setCustomers(starter.customers);
+      setWarehouses(starter.warehouses);
+      setStockItems(starter.stockItems);
+      setStockMovements([]);
+      setStaffTasks(starter.staffTasks);
+      setNotifications(starter.notifications);
+      setAuditLogs(starter.auditLogs);
+      setSettings(starter.settings);
+      setUsersList(defaultLocalUsers);
+      persistLocalSnapshot({
+        rooms: starter.rooms,
+        reservations: starter.reservations,
+        payments: starter.payments,
+        cashSessions: starter.cashSessions,
+        invoices: starter.invoices,
+        invoiceLinesById: starter.invoiceLines,
+        customers: starter.customers,
+        warehouses: starter.warehouses,
+        stockItems: starter.stockItems,
+        stockMovements: [],
+        staffTasks: starter.staffTasks,
+        notifications: starter.notifications,
+        auditLogs: starter.auditLogs,
+        settings: starter.settings,
+        usersList: defaultLocalUsers,
+      });
+      pushToast(
+        'Données locales initialisées',
+        '8 chambres, 3 entrepôts, stocks, clients fidélité et factures FNE ont été chargés.',
+        'success'
+      );
+      return;
+    }
     await seedStarterEstablishment(user.uid, profile?.displayName || user.email || 'Administrateur');
     pushToast(
       'Établissement initialisé',
       '8 chambres, 3 entrepôts, stocks, clients fidélité et factures FNE ont été créés.',
       'success'
     );
-  }, [user, profile, pushToast]);
+  }, [user, profile, persistLocalSnapshot, pushToast]);
 
   const createReservationOrCheckIn = useCallback(
     async (input: CheckInInput) => {
@@ -939,7 +1086,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           totalAmount: Math.max(0, Math.round(input.roomAmount)),
           paymentStatus: 'en_attente',
           ...(input.notes ? { notes: sanitizeStr(input.notes, 500) } : {}),
-          createdBy: 'pin-admin',
+          createdBy: profile?.uid || 'pin-admin',
         };
         const nextReservations = [nextRes, ...reservations];
         const nextRooms = rooms.map((r) =>
@@ -951,9 +1098,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               }
             : r
         );
+        const nextNotifications = settings.autoPushCheckIn
+          ? [
+              {
+                id: safeId('notif'),
+                channel: 'push_client' as NotificationChannel,
+                trigger: 'check_in' as NotificationTrigger,
+                recipientName: input.customerName,
+                ...(input.customerPhone ? { recipientPhone: input.customerPhone } : {}),
+                title: input.isFutureReservation
+                  ? `Réservation confirmée — Chambre ${input.room.number}`
+                  : `Bienvenue en Chambre ${input.room.number}`,
+                body: `Votre séjour (${input.packageType}) à ${settings.businessName} est enregistré. Nous vous souhaitons un moment agréable.`,
+                status: 'envoyee' as const,
+              },
+              ...notifications,
+            ]
+          : notifications;
         setReservations(nextReservations);
         setRooms(nextRooms);
-        persistLocalSnapshot({ reservations: nextReservations, rooms: nextRooms });
+        if (settings.autoPushCheckIn) {
+          setNotifications(nextNotifications);
+          triggerBrowserPush(nextNotifications[0].title, nextNotifications[0].body);
+        }
+        persistLocalSnapshot({
+          reservations: nextReservations,
+          rooms: nextRooms,
+          notifications: nextNotifications,
+        });
+        await writeAudit(
+          input.isFutureReservation ? 'nouvelle_reservation' : 'check_in_express',
+          `Chambre ${input.room.number}`,
+          `${input.customerName} — ${input.packageType}`
+        );
         pushToast(
           input.isFutureReservation ? 'Réservation confirmée' : 'Arrivée enregistrée',
           `Chambre ${input.room.number} assignée à ${input.customerName}.`,
@@ -1018,7 +1195,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.WRITE, `reservations/${id}`);
       }
     },
-    [user, rooms, reservations, settings, persistLocalSnapshot, pushToast, sendAppNotification, writeAudit]
+    [user, profile, rooms, reservations, notifications, settings, persistLocalSnapshot, pushToast, sendAppNotification, triggerBrowserPush, writeAudit]
   );
 
   const extendReservation = useCallback(
@@ -1055,24 +1232,76 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const addMinibarToReservation = useCallback(
     async (res: Reservation, item: StockItem, quantity: number) => {
-      if (!user || quantity <= 0 || item.quantity < quantity) {
+      if (quantity <= 0 || item.quantity < quantity) {
         pushToast('Stock insuffisant', `Quantité disponible : ${item.quantity} ${item.unit}.`, 'warning');
         return;
       }
       const lineTotal = Math.round(item.salePrice * quantity);
-      const batch = writeBatch(db);
       const nextMinibar = res.minibarTotal + lineTotal;
+      const newQty = item.quantity - quantity;
+      const movId = safeId('mov');
+
+      if (!user) {
+        const nextReservations = reservations.map((r) =>
+          r.id === res.id
+            ? {
+                ...r,
+                minibarTotal: nextMinibar,
+                totalAmount: Math.max(0, res.roomAmount + nextMinibar - res.discountAmount),
+              }
+            : r
+        );
+        const nextStockItems = stockItems.map((s) => (s.id === item.id ? { ...s, quantity: newQty } : s));
+        const nextMov: StockMovement = {
+          id: movId,
+          itemId: item.id,
+          itemName: item.name,
+          type: 'vente_minibar',
+          fromWarehouseId: item.warehouseId,
+          quantity,
+          reason: `Consommation chambre ${res.roomNumber}`,
+          createdBy: profile?.uid || 'pin-admin',
+        };
+        const nextMovements = [nextMov, ...stockMovements];
+        const nextNotifs =
+          newQty <= item.minThreshold
+            ? [
+                {
+                  id: safeId('notif'),
+                  channel: 'alerte_interne' as NotificationChannel,
+                  trigger: 'alerte_stock' as NotificationTrigger,
+                  recipientName: 'Gestion Stocks',
+                  title: `Seuil critique — ${item.name}`,
+                  body: `Stock restant : ${newQty} ${item.unit} (seuil : ${item.minThreshold}). Réapprovisionnement recommandé.`,
+                  status: 'envoyee' as const,
+                },
+                ...notifications,
+              ]
+            : notifications;
+        setReservations(nextReservations);
+        setStockItems(nextStockItems);
+        setStockMovements(nextMovements);
+        if (newQty <= item.minThreshold) setNotifications(nextNotifs);
+        persistLocalSnapshot({
+          reservations: nextReservations,
+          stockItems: nextStockItems,
+          stockMovements: nextMovements,
+          notifications: nextNotifs,
+        });
+        pushToast('Consommation ajoutée', `${quantity}× ${item.name} facturé en chambre ${res.roomNumber}.`, 'success');
+        return;
+      }
+
+      const batch = writeBatch(db);
       batch.update(doc(db, 'reservations', res.id), {
         minibarTotal: nextMinibar,
         totalAmount: Math.max(0, res.roomAmount + nextMinibar - res.discountAmount),
         updatedAt: serverTimestamp(),
       });
-      const newQty = item.quantity - quantity;
       batch.update(doc(db, 'stockItems', item.id), {
         quantity: newQty,
         updatedAt: serverTimestamp(),
       });
-      const movId = safeId('mov');
       batch.set(doc(db, 'stockMovements', movId), {
         id: movId,
         itemId: item.id,
@@ -1100,11 +1329,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.WRITE, `stockMovements/${movId}`);
       }
     },
-    [user, pushToast, sendAppNotification]
+    [user, profile, reservations, stockItems, stockMovements, notifications, persistLocalSnapshot, pushToast, sendAppNotification]
   );
 
   const activateReservedStay = useCallback(
     async (res: Reservation) => {
+      if (!user) {
+        const nextReservations = reservations.map((r) =>
+          r.id === res.id ? { ...r, status: 'en_cours' as const } : r
+        );
+        const nextRooms = rooms.map((r) =>
+          r.id === res.roomId ? { ...r, status: 'occupee' as RoomStatus } : r
+        );
+        setReservations(nextReservations);
+        setRooms(nextRooms);
+        persistLocalSnapshot({ reservations: nextReservations, rooms: nextRooms });
+        pushToast('Arrivée confirmée', `La chambre ${res.roomNumber} est désormais occupée.`, 'success');
+        return;
+      }
       const batch = writeBatch(db);
       batch.update(doc(db, 'reservations', res.id), {
         status: 'en_cours',
@@ -1121,11 +1363,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.UPDATE, `reservations/${res.id}`);
       }
     },
-    [pushToast]
+    [user, reservations, rooms, persistLocalSnapshot, pushToast]
   );
 
   const cancelReservation = useCallback(
     async (res: Reservation) => {
+      if (!user) {
+        const nextReservations = reservations.map((r) =>
+          r.id === res.id ? { ...r, status: 'annulee' as const } : r
+        );
+        const nextRooms = rooms.map((r) =>
+          r.id === res.roomId ? { ...r, status: 'libre' as RoomStatus, currentReservationId: '' } : r
+        );
+        setReservations(nextReservations);
+        setRooms(nextRooms);
+        persistLocalSnapshot({ reservations: nextReservations, rooms: nextRooms });
+        await writeAudit('annulation_reservation', `Chambre ${res.roomNumber}`, res.customerName);
+        pushToast('Réservation annulée', `La chambre ${res.roomNumber} est de nouveau libre.`, 'warning');
+        return;
+      }
       const batch = writeBatch(db);
       batch.update(doc(db, 'reservations', res.id), {
         status: 'annulee',
@@ -1144,12 +1400,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.UPDATE, `reservations/${res.id}`);
       }
     },
-    [pushToast, writeAudit]
+    [user, reservations, rooms, persistLocalSnapshot, pushToast, writeAudit]
   );
 
   const recordPaymentAndInvoice = useCallback(
     async (input: CheckoutPaymentInput): Promise<Invoice | null> => {
-      if (!user) return null;
       const res = input.reservation;
       const redeemPts = Math.max(0, Math.round(input.pointsToRedeem || 0));
       const discount = Math.round(redeemPts * settings.fcfaPerPoint);
@@ -1161,6 +1416,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const issuedAt = new Date().toISOString();
       const invoiceId = safeId('inv');
       const paymentId = safeId('pay');
+      const actorUid = user?.uid || profile?.uid || 'pin-admin';
+      const actorName = sanitizeStr(profile?.displayName || user?.email || 'Réception', 120);
 
       const qrPayload = `FNE|${fneNumber}|NCC:${settings.ncc}|REG:${settings.taxRegime}|TTC:${tax.amountTTC}|TVA:${tax.amountTVA}|${issuedAt}`;
       const invoiceObj: Invoice = {
@@ -1185,7 +1442,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         certificationStatus: 'preparee_localement',
         qrPayload,
         issuedAt,
-        createdBy: user.uid,
+        createdBy: actorUid,
       };
 
       const changeGiven =
@@ -1193,33 +1450,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ? Math.round(input.cashReceived - netTTC)
           : 0;
 
-      const batch = writeBatch(db);
-
-      // Payment
-      batch.set(doc(db, 'payments', paymentId), {
-        id: paymentId,
-        reservationId: res.id,
-        invoiceId,
-        ...(activeCashSession ? { sessionId: activeCashSession.id } : {}),
-        method: input.method,
-        amount: netTTC,
-        ...(input.method === 'especes' && input.cashReceived
-          ? { cashReceived: Math.round(input.cashReceived), changeGiven }
-          : {}),
-        ...(input.operatorReference ? { operatorReference: sanitizeStr(input.operatorReference, 100) } : {}),
-        cashierName: sanitizeStr(profile?.displayName || user.email || 'Réception', 120),
-        paidAt: issuedAt,
-        createdBy: user.uid,
-        createdAt: serverTimestamp(),
-      });
-
-      // Invoice
-      batch.set(doc(db, 'invoices', invoiceId), {
-        ...invoiceObj,
-        createdAt: serverTimestamp(),
-      });
-
-      // Invoice lines
       const lines: InvoiceLine[] = [];
       const roomLineTax = computeTaxBreakdown(res.roomAmount, settings.tvaRate, settings.taxRegime);
       lines.push({
@@ -1257,6 +1487,156 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           });
         });
       }
+
+      const shouldClose = input.closeStay !== false;
+      const earnedPoints = Math.floor((netTTC / 1000) * settings.pointsPer1000FCFA);
+
+      if (!user) {
+        const paymentObj: Payment = {
+          id: paymentId,
+          reservationId: res.id,
+          invoiceId,
+          ...(activeCashSession ? { sessionId: activeCashSession.id } : {}),
+          method: input.method,
+          amount: netTTC,
+          ...(input.method === 'especes' && input.cashReceived
+            ? { cashReceived: Math.round(input.cashReceived), changeGiven }
+            : {}),
+          ...(input.operatorReference ? { operatorReference: sanitizeStr(input.operatorReference, 100) } : {}),
+          cashierName: actorName,
+          paidAt: issuedAt,
+          createdBy: actorUid,
+        };
+        const nextPayments = [paymentObj, ...payments];
+        const nextInvoices = [invoiceObj, ...invoices];
+        const nextLinesMap = { ...invoiceLinesById, [invoiceId]: lines };
+        const nextSettings = { ...settings, fneNextSequence: nextSeq + 1 };
+        const nextReservations = reservations.map((r) =>
+          r.id === res.id
+            ? {
+                ...r,
+                status: shouldClose ? ('terminee' as const) : r.status,
+                ...(shouldClose ? { actualCheckOutTime: issuedAt } : {}),
+                discountAmount: r.discountAmount + discount,
+                pointsRedeemed: (r.pointsRedeemed || 0) + redeemPts,
+                totalAmount: Math.max(0, r.roomAmount + r.minibarTotal - (r.discountAmount + discount)),
+                paymentStatus: 'paye' as const,
+                invoiceId,
+              }
+            : r
+        );
+        const nextRooms = shouldClose
+          ? rooms.map((r) =>
+              r.id === res.roomId
+                ? { ...r, status: 'a_nettoyer' as RoomStatus, currentReservationId: '' }
+                : r
+            )
+          : rooms;
+        const nextTasks = shouldClose
+          ? [
+              {
+                id: safeId('task'),
+                roomId: res.roomId,
+                roomNumber: res.roomNumber,
+                taskType: 'menage_express' as StaffTaskType,
+                priority: 'haute' as TaskPriority,
+                status: 'a_faire' as TaskStatus,
+                notes: `Départ client effectué à ${new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`,
+              },
+              ...staffTasks,
+            ]
+          : staffTasks;
+        const nextCustomers = res.customerId
+          ? customers.map((c) => {
+              if (c.id !== res.customerId) return c;
+              const nextSpent = c.totalSpentFCFA + netTTC;
+              return {
+                ...c,
+                pointsBalance: Math.max(0, c.pointsBalance - redeemPts + earnedPoints),
+                totalSpentFCFA: nextSpent,
+                visitsCount: c.visitsCount + (shouldClose ? 1 : 0),
+                tier: computeCustomerTier(nextSpent),
+                lastVisitAt: issuedAt,
+              };
+            })
+          : customers;
+        const nextNotifs =
+          settings.autoPushCheckOut && shouldClose
+            ? [
+                {
+                  id: safeId('notif'),
+                  channel: 'push_client' as NotificationChannel,
+                  trigger: 'check_out' as NotificationTrigger,
+                  recipientName: input.customerName || res.customerName,
+                  ...(input.customerPhone || res.customerPhone
+                    ? { recipientPhone: input.customerPhone || res.customerPhone }
+                    : {}),
+                  title: `Merci pour votre visite — ${fneNumber}`,
+                  body: `Paiement de ${netTTC.toLocaleString('fr-FR')} FCFA confirmé. ${
+                    earnedPoints > 0 ? `+${earnedPoints} points fidélité crédités.` : 'Au plaisir de vous revoir.'
+                  }`,
+                  status: 'envoyee' as const,
+                },
+                ...notifications,
+              ]
+            : notifications;
+
+        setPayments(nextPayments);
+        setInvoices(nextInvoices);
+        setInvoiceLinesById(nextLinesMap);
+        setSettings(nextSettings);
+        setReservations(nextReservations);
+        setRooms(nextRooms);
+        setStaffTasks(nextTasks);
+        setCustomers(nextCustomers);
+        setNotifications(nextNotifs);
+        persistLocalSnapshot({
+          payments: nextPayments,
+          invoices: nextInvoices,
+          invoiceLinesById: nextLinesMap,
+          settings: nextSettings,
+          reservations: nextReservations,
+          rooms: nextRooms,
+          staffTasks: nextTasks,
+          customers: nextCustomers,
+          notifications: nextNotifs,
+        });
+        await writeAudit(
+          'encaissement_fne',
+          fneNumber,
+          `Ch. ${res.roomNumber} · ${netTTC.toLocaleString('fr-FR')} FCFA (${input.method})`
+        );
+        pushToast('Encaissement & Facture FNE émis', `Numéro ${fneNumber} enregistré localement.`, 'success');
+        return invoiceObj;
+      }
+
+      const batch = writeBatch(db);
+
+      // Payment
+      batch.set(doc(db, 'payments', paymentId), {
+        id: paymentId,
+        reservationId: res.id,
+        invoiceId,
+        ...(activeCashSession ? { sessionId: activeCashSession.id } : {}),
+        method: input.method,
+        amount: netTTC,
+        ...(input.method === 'especes' && input.cashReceived
+          ? { cashReceived: Math.round(input.cashReceived), changeGiven }
+          : {}),
+        ...(input.operatorReference ? { operatorReference: sanitizeStr(input.operatorReference, 100) } : {}),
+        cashierName: sanitizeStr(profile?.displayName || user.email || 'Réception', 120),
+        paidAt: issuedAt,
+        createdBy: user.uid,
+        createdAt: serverTimestamp(),
+      });
+
+      // Invoice
+      batch.set(doc(db, 'invoices', invoiceId), {
+        ...invoiceObj,
+        createdAt: serverTimestamp(),
+      });
+
+      // Invoice lines
       for (const l of lines) {
         batch.set(doc(db, 'invoices', invoiceId, 'lines', l.id), l);
       }
@@ -1268,7 +1648,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
 
       // Reservation update & room release if closing stay
-      const shouldClose = input.closeStay !== false;
       batch.update(doc(db, 'reservations', res.id), {
         status: shouldClose ? 'terminee' : res.status,
         ...(shouldClose ? { actualCheckOutTime: issuedAt } : {}),
@@ -1301,7 +1680,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
 
       // Customer loyalty update
-      const earnedPoints = Math.floor((netTTC / 1000) * settings.pointsPer1000FCFA);
       if (res.customerId) {
         const cust = customers.find((c) => c.id === res.customerId);
         if (cust) {
@@ -1344,18 +1722,81 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return null;
       }
     },
-    [user, profile, settings, invoices.length, activeCashSession, customers, pushToast, sendAppNotification, writeAudit]
+    [
+      user,
+      profile,
+      settings,
+      invoices,
+      invoiceLinesById,
+      payments,
+      reservations,
+      rooms,
+      staffTasks,
+      notifications,
+      activeCashSession,
+      customers,
+      persistLocalSnapshot,
+      pushToast,
+      sendAppNotification,
+      writeAudit,
+    ]
   );
 
   const issueCreditNote = useCallback(
     async (original: Invoice, reason: string) => {
-      if (!user) return;
       const year = settings.fneSequenceYear || new Date().getFullYear();
       const nextSeq = settings.fneNextSequence || invoices.length + 1;
       const fneNumber = formatFNENumber(year, nextSeq, true);
       const id = safeId('av');
       const issuedAt = new Date().toISOString();
       const qrPayload = `FNE-AVOIR|${fneNumber}|ORIG:${original.fneNumber}|NCC:${settings.ncc}|TTC:${original.amountTTC}`;
+      const creditLine: InvoiceLine = {
+        id: 'line-1',
+        description: sanitizeStr(`Avoir sur ${original.fneNumber} — ${reason}`, 200),
+        quantity: 1,
+        unitPriceHT: original.amountHT,
+        taxRate: original.taxRate,
+        totalHT: original.amountHT,
+        totalTTC: original.amountTTC,
+      };
+
+      if (!user) {
+        const creditInvoice: Invoice = {
+          id,
+          fneNumber,
+          invoiceType: 'avoir',
+          originalInvoiceId: original.id,
+          customerName: original.customerName,
+          ...(original.customerPhone ? { customerPhone: original.customerPhone } : {}),
+          ...(original.customerNcc ? { customerNcc: original.customerNcc } : {}),
+          customerType: original.customerType,
+          taxRate: original.taxRate,
+          amountHT: original.amountHT,
+          amountTVA: original.amountTVA,
+          discountAmount: 0,
+          amountTTC: original.amountTTC,
+          paymentMethod: original.paymentMethod || 'especes',
+          certificationStatus: 'preparee_localement',
+          qrPayload,
+          issuedAt,
+          createdBy: profile?.uid || 'pin-admin',
+        };
+        const nextInvoices = [creditInvoice, ...invoices];
+        const nextLinesMap = { ...invoiceLinesById, [id]: [creditLine] };
+        const nextSettings = { ...settings, fneNextSequence: nextSeq + 1 };
+        setInvoices(nextInvoices);
+        setInvoiceLinesById(nextLinesMap);
+        setSettings(nextSettings);
+        persistLocalSnapshot({
+          invoices: nextInvoices,
+          invoiceLinesById: nextLinesMap,
+          settings: nextSettings,
+        });
+        await writeAudit('avoir_fne', fneNumber, `Sur facture ${original.fneNumber} — ${reason}`);
+        pushToast('Facture d’avoir créée', `Avoir ${fneNumber} rattaché à ${original.fneNumber}.`, 'success');
+        return;
+      }
+
       const batch = writeBatch(db);
       batch.set(doc(db, 'invoices', id), {
         id,
@@ -1378,15 +1819,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         createdBy: user.uid,
         createdAt: serverTimestamp(),
       });
-      batch.set(doc(db, 'invoices', id, 'lines', 'line-1'), {
-        id: 'line-1',
-        description: sanitizeStr(`Avoir sur ${original.fneNumber} — ${reason}`, 200),
-        quantity: 1,
-        unitPriceHT: original.amountHT,
-        taxRate: original.taxRate,
-        totalHT: original.amountHT,
-        totalTTC: original.amountTTC,
-      });
+      batch.set(doc(db, 'invoices', id, 'lines', 'line-1'), creditLine);
       batch.update(doc(db, 'settings', 'main'), {
         fneNextSequence: nextSeq + 1,
         updatedAt: serverTimestamp(),
@@ -1399,12 +1832,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.WRITE, `invoices/${id}`);
       }
     },
-    [user, settings, invoices.length, pushToast, writeAudit]
+    [user, profile, settings, invoices, invoiceLinesById, persistLocalSnapshot, pushToast, writeAudit]
   );
 
   const markInvoiceCertified = useCallback(
     async (invoice: Invoice) => {
       if (!isAdmin) return;
+      if (!user) {
+        const nextInvoices = invoices.map((i) =>
+          i.id === invoice.id
+            ? {
+                ...i,
+                certificationStatus: 'certifiee_dgi' as const,
+                qrPayload: `${invoice.qrPayload}|DGI_OK`,
+              }
+            : i
+        );
+        setInvoices(nextInvoices);
+        persistLocalSnapshot({ invoices: nextInvoices });
+        await writeAudit('validation_fne', invoice.fneNumber, 'Marquée certifiée DGI (local)');
+        pushToast('Statut FNE mis à jour', `${invoice.fneNumber} marquée comme certifiée.`, 'success');
+        return;
+      }
       try {
         await updateDoc(doc(db, 'invoices', invoice.id), {
           certificationStatus: 'certifiee_dgi',
@@ -1416,7 +1865,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.UPDATE, `invoices/${invoice.id}`);
       }
     },
-    [isAdmin, pushToast, writeAudit]
+    [user, isAdmin, invoices, persistLocalSnapshot, pushToast, writeAudit]
   );
 
   const updateRoomStatus = useCallback(
@@ -1454,11 +1903,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const assignRoomImage = useCallback(
     async (room: Room, imageUrl: string) => {
+      setRoomGalleries((prev) => {
+        const merged = mergeRoomGallery(imageUrl, prev[room.id]);
+        const next = { ...prev, [room.id]: merged };
+        saveRoomGalleries(next);
+        return next;
+      });
       if (!user) {
         const next = rooms.map((r) => (r.id === room.id ? { ...r, imageUrl } : r));
         setRooms(next);
         persistLocalSnapshot({ rooms: next });
-        pushToast(`Photo mise à jour`, `Chambre ${room.number} illustrée.`, 'success');
+        pushToast(`Photo principale mise à jour`, `Chambre ${room.number} illustrée.`, 'success');
         return;
       }
       try {
@@ -1466,13 +1921,75 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           imageUrl,
           updatedAt: serverTimestamp(),
         });
-        await writeAudit('photo_chambre', `Chambre ${room.number}`, 'Image de la suite mise à jour');
-        pushToast(`Photo mise à jour`, `Chambre ${room.number} illustrée.`, 'success');
+        await writeAudit('photo_chambre', `Chambre ${room.number}`, 'Image principale de la suite mise à jour');
+        pushToast(`Photo principale mise à jour`, `Chambre ${room.number} illustrée.`, 'success');
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `rooms/${room.id}`);
       }
     },
     [user, rooms, persistLocalSnapshot, writeAudit, pushToast]
+  );
+
+  const addImageToRoomGallery = useCallback(
+    async (room: Room, imageUrl: string) => {
+      let added = false;
+      setRoomGalleries((prev) => {
+        const current = mergeRoomGallery(room.imageUrl, prev[room.id]);
+        if (current.includes(imageUrl)) return prev;
+        added = true;
+        const next = { ...prev, [room.id]: [...current, imageUrl] };
+        saveRoomGalleries(next);
+        return next;
+      });
+      if (!room.imageUrl) {
+        await assignRoomImage(room, imageUrl);
+        return;
+      }
+      pushToast(
+        added ? 'Ajoutée au carrousel' : 'Déjà dans le carrousel',
+        `Chambre ${room.number}`,
+        added ? 'success' : 'gold'
+      );
+    },
+    [assignRoomImage, pushToast]
+  );
+
+  const removeImageFromRoomGallery = useCallback(
+    async (room: Room, imageUrl: string) => {
+      const current = mergeRoomGallery(room.imageUrl, roomGalleries[room.id]);
+      const remaining = current.filter((u) => u !== imageUrl);
+      setRoomGalleries((prev) => {
+        const next = { ...prev, [room.id]: remaining };
+        saveRoomGalleries(next);
+        return next;
+      });
+      if (room.imageUrl === imageUrl) {
+        const fallback = remaining[0] || '';
+        if (!user) {
+          const nextRooms = rooms.map((r) => (r.id === room.id ? { ...r, imageUrl: fallback } : r));
+          setRooms(nextRooms);
+          persistLocalSnapshot({ rooms: nextRooms });
+        } else {
+          try {
+            await updateDoc(doc(db, 'rooms', room.id), {
+              imageUrl: fallback,
+              updatedAt: serverTimestamp(),
+            });
+          } catch (err) {
+            handleFirestoreError(err, OperationType.UPDATE, `rooms/${room.id}`);
+          }
+        }
+      }
+      pushToast('Photo retirée du carrousel', `Chambre ${room.number}`, 'warning');
+    },
+    [user, rooms, roomGalleries, persistLocalSnapshot, pushToast]
+  );
+
+  const setPrimaryRoomImage = useCallback(
+    async (room: Room, imageUrl: string) => {
+      await assignRoomImage(room, imageUrl);
+    },
+    [assignRoomImage]
   );
 
   const saveRoom = useCallback(
@@ -1503,6 +2020,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const deleteRoom = useCallback(
     async (roomId: string) => {
+      setRoomGalleries((prev) => {
+        if (!prev[roomId]) return prev;
+        const next = { ...prev };
+        delete next[roomId];
+        saveRoomGalleries(next);
+        return next;
+      });
       if (!user) {
         const next = rooms.filter((r) => r.id !== roomId);
         setRooms(next);
@@ -1522,14 +2046,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const openCashSession = useCallback(
     async (openingFloat: number, notes?: string) => {
-      if (!user) return;
       const id = safeId('cs');
+      const openedAt = new Date().toISOString();
+      const actorUid = user?.uid || profile?.uid || 'pin-admin';
+      const actorName = sanitizeStr(profile?.displayName || user?.email || 'Caissier', 120);
+      if (!user) {
+        const nextSession: CashSession = {
+          id,
+          openedBy: actorUid,
+          openedByName: actorName,
+          openedAt,
+          openingFloat: Math.max(0, Math.round(openingFloat)),
+          status: 'ouverte',
+          ...(notes ? { notes: sanitizeStr(notes, 400) } : {}),
+        };
+        const next = [nextSession, ...cashSessions];
+        setCashSessions(next);
+        persistLocalSnapshot({ cashSessions: next });
+        pushToast('Session de caisse ouverte', `Fond de caisse : ${openingFloat.toLocaleString('fr-FR')} FCFA.`, 'success');
+        return;
+      }
       try {
         await setDoc(doc(db, 'cashSessions', id), {
           id,
-          openedBy: user.uid,
-          openedByName: sanitizeStr(profile?.displayName || user.email || 'Caissier', 120),
-          openedAt: new Date().toISOString(),
+          openedBy: actorUid,
+          openedByName: actorName,
+          openedAt,
           openingFloat: Math.max(0, Math.round(openingFloat)),
           status: 'ouverte',
           ...(notes ? { notes: sanitizeStr(notes, 400) } : {}),
@@ -1540,7 +2082,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.CREATE, `cashSessions/${id}`);
       }
     },
-    [user, profile, pushToast]
+    [user, profile, cashSessions, persistLocalSnapshot, pushToast]
   );
 
   const closeCashSession = useCallback(
@@ -1552,9 +2094,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const mobileTotal = sessionPayments
         .filter((p) => p.method !== 'especes')
         .reduce((acc, p) => acc + p.amount, 0);
+      const closedAt = new Date().toISOString();
+      if (!user) {
+        const next = cashSessions.map((s) =>
+          s.id === session.id
+            ? {
+                ...s,
+                closedAt,
+                expectedCash: session.openingFloat + cashTotal,
+                countedCash: Math.max(0, Math.round(countedCash)),
+                mobileMoneyTotal: mobileTotal,
+                status: 'cloturee' as const,
+                ...(notes ? { notes: sanitizeStr(notes, 400) } : {}),
+              }
+            : s
+        );
+        setCashSessions(next);
+        persistLocalSnapshot({ cashSessions: next });
+        await writeAudit('cloture_caisse', session.id, `Compté : ${countedCash} FCFA`);
+        pushToast('Caisse clôturée', 'Le récapitulatif de fin de service est enregistré localement.', 'success');
+        return;
+      }
       try {
         await updateDoc(doc(db, 'cashSessions', session.id), {
-          closedAt: new Date().toISOString(),
+          closedAt,
           expectedCash: session.openingFloat + cashTotal,
           countedCash: Math.max(0, Math.round(countedCash)),
           mobileMoneyTotal: mobileTotal,
@@ -1568,15 +2131,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.UPDATE, `cashSessions/${session.id}`);
       }
     },
-    [payments, pushToast, writeAudit]
+    [user, cashSessions, payments, persistLocalSnapshot, pushToast, writeAudit]
   );
 
   const saveCustomer = useCallback(
     async (customer: Omit<Customer, 'updatedAt'>) => {
+      const normalized: Customer = {
+        ...customer,
+        tier: computeCustomerTier(customer.totalSpentFCFA),
+      };
+      if (!user) {
+        const exists = customers.some((c) => c.id === customer.id);
+        const next = exists
+          ? customers.map((c) => (c.id === customer.id ? normalized : c))
+          : [normalized, ...customers];
+        setCustomers(next);
+        persistLocalSnapshot({ customers: next });
+        pushToast('Client enregistré', customer.fullName, 'success');
+        return;
+      }
       try {
         await setDoc(doc(db, 'customers', customer.id), {
-          ...customer,
-          tier: computeCustomerTier(customer.totalSpentFCFA),
+          ...normalized,
           updatedAt: serverTimestamp(),
         });
         pushToast('Client enregistré', customer.fullName, 'success');
@@ -1584,7 +2160,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.WRITE, `customers/${customer.id}`);
       }
     },
-    [pushToast]
+    [user, customers, persistLocalSnapshot, pushToast]
   );
 
   const transferOrMoveStock = useCallback(
@@ -1595,12 +2171,66 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toWarehouseId?: string;
       reason?: string;
     }) => {
-      if (!user || params.quantity <= 0) return;
+      if (params.quantity <= 0) return;
       const qty = Math.round(params.quantity);
-      const batch = writeBatch(db);
       const movId = safeId('mov');
       let nextQty = params.item.quantity;
 
+      if (!user) {
+        let nextStockItems = [...stockItems];
+        if (params.type === 'entree') {
+          nextQty = params.item.quantity + qty;
+          nextStockItems = nextStockItems.map((s) => (s.id === params.item.id ? { ...s, quantity: nextQty } : s));
+        } else if (params.type === 'sortie' || params.type === 'vente_minibar') {
+          if (params.item.quantity < qty) {
+            pushToast('Stock insuffisant', `Disponible : ${params.item.quantity} ${params.item.unit}.`, 'error');
+            return;
+          }
+          nextQty = params.item.quantity - qty;
+          nextStockItems = nextStockItems.map((s) => (s.id === params.item.id ? { ...s, quantity: nextQty } : s));
+        } else if (params.type === 'transfert' && params.toWarehouseId) {
+          if (params.item.quantity < qty) {
+            pushToast('Stock insuffisant pour transfert', `Disponible : ${params.item.quantity}.`, 'error');
+            return;
+          }
+          nextQty = params.item.quantity - qty;
+          nextStockItems = nextStockItems.map((s) => (s.id === params.item.id ? { ...s, quantity: nextQty } : s));
+          const existingTarget = stockItems.find(
+            (i) => i.sku === params.item.sku && i.warehouseId === params.toWarehouseId
+          );
+          if (existingTarget) {
+            nextStockItems = nextStockItems.map((s) =>
+              s.id === existingTarget.id ? { ...s, quantity: s.quantity + qty } : s
+            );
+          } else {
+            nextStockItems.push({
+              ...params.item,
+              id: safeId('stk'),
+              warehouseId: params.toWarehouseId,
+              quantity: qty,
+            });
+          }
+        }
+        const movObj: StockMovement = {
+          id: movId,
+          itemId: params.item.id,
+          itemName: params.item.name,
+          type: params.type,
+          fromWarehouseId: params.item.warehouseId,
+          ...(params.toWarehouseId ? { toWarehouseId: params.toWarehouseId } : {}),
+          quantity: qty,
+          ...(params.reason ? { reason: sanitizeStr(params.reason, 240) } : {}),
+          createdBy: profile?.uid || 'pin-admin',
+        };
+        const nextMovements = [movObj, ...stockMovements];
+        setStockItems(nextStockItems);
+        setStockMovements(nextMovements);
+        persistLocalSnapshot({ stockItems: nextStockItems, stockMovements: nextMovements });
+        pushToast('Mouvement de stock enregistré', `${qty} ${params.item.unit} — ${params.item.name}.`, 'success');
+        return;
+      }
+
+      const batch = writeBatch(db);
       if (params.type === 'entree') {
         nextQty = params.item.quantity + qty;
         batch.update(doc(db, 'stockItems', params.item.id), {
@@ -1667,11 +2297,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.WRITE, `stockMovements/${movId}`);
       }
     },
-    [user, stockItems, pushToast]
+    [user, profile, stockItems, stockMovements, persistLocalSnapshot, pushToast]
   );
 
   const saveStockItem = useCallback(
     async (item: Omit<StockItem, 'updatedAt'>) => {
+      if (!user) {
+        const exists = stockItems.some((s) => s.id === item.id);
+        const next = exists
+          ? stockItems.map((s) => (s.id === item.id ? { ...item } : s))
+          : [...stockItems, { ...item }];
+        setStockItems(next);
+        persistLocalSnapshot({ stockItems: next });
+        pushToast('Article enregistré', item.name, 'success');
+        return;
+      }
       try {
         await setDoc(doc(db, 'stockItems', item.id), {
           ...item,
@@ -1682,11 +2322,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.WRITE, `stockItems/${item.id}`);
       }
     },
-    [pushToast]
+    [user, stockItems, persistLocalSnapshot, pushToast]
   );
 
   const saveWarehouse = useCallback(
     async (wh: Omit<Warehouse, 'updatedAt'>) => {
+      if (!user) {
+        const exists = warehouses.some((w) => w.id === wh.id);
+        const next = exists
+          ? warehouses.map((w) => (w.id === wh.id ? { ...wh } : w))
+          : [...warehouses, { ...wh }];
+        setWarehouses(next);
+        persistLocalSnapshot({ warehouses: next });
+        pushToast('Entrepôt enregistré', wh.name, 'success');
+        return;
+      }
       try {
         await setDoc(doc(db, 'warehouses', wh.id), {
           ...wh,
@@ -1697,7 +2347,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.WRITE, `warehouses/${wh.id}`);
       }
     },
-    [pushToast]
+    [user, warehouses, persistLocalSnapshot, pushToast]
   );
 
   const createStaffTask = useCallback(
@@ -1845,6 +2495,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const updateUserRole = useCallback(
     async (target: UserProfile, role: UserRole, active: boolean) => {
+      if (!user) {
+        const next = usersList.map((u) => (u.uid === target.uid ? { ...u, role, active } : u));
+        setUsersList(next);
+        persistLocalSnapshot({ usersList: next });
+        await writeAudit('modification_role', target.displayName, `${role} (${active ? 'actif' : 'suspendu'})`);
+        pushToast('Profil mis à jour', `${target.displayName} — ${role}.`, 'success');
+        return;
+      }
       try {
         await updateDoc(doc(db, 'users', target.uid), {
           role,
@@ -1857,7 +2515,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.UPDATE, `users/${target.uid}`);
       }
     },
-    [pushToast, writeAudit]
+    [user, usersList, persistLocalSnapshot, pushToast, writeAudit]
   );
 
   const value: AppContextValue = {
@@ -1868,20 +2526,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     isManager,
     isAuthenticated,
     isPinSession,
+    pinRole,
     isLocked,
     pinLockEnabled,
     unlockWithPin,
     lockApp,
     updatePinCode,
+    updateRolePin,
     togglePinLockEnabled,
     signIn,
     logout,
     authError,
     customImages,
+    roomGalleries,
     uploadCustomImages,
     deleteCustomImage,
     resolveImageUrl,
     assignRoomImage,
+    getRoomGallery,
+    addImageToRoomGallery,
+    removeImageFromRoomGallery,
+    setPrimaryRoomImage,
     isOnline,
     hasPendingWrites,
     dataFromCache,
@@ -1899,6 +2564,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     cashSessions,
     activeCashSession,
     invoices,
+    invoiceLinesById,
     customers,
     warehouses,
     stockItems,

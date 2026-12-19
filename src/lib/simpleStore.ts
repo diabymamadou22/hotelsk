@@ -1,0 +1,943 @@
+import { AlarmSoundType } from './alarmSound';
+import { safeId } from './format';
+import { BRAND_IMAGES } from './seedData';
+
+export type SimpleRoomStatus = 'libre' | 'occupee' | 'a_nettoyer' | 'maintenance';
+export type StaffRole = 'gerant' | 'reception';
+
+export interface SimpleRoom {
+  id: string;
+  number: string;
+  name: string;
+  category: 'Standard' | 'Supérieure' | 'Exécutive' | 'Suite';
+  imageUrl: string;
+  rate1h: number;
+  rate2h: number;
+  rate3h: number;
+  rate6h: number;
+  rateNight: number;
+  status: SimpleRoomStatus;
+  notes?: string;
+  /** Assigned housekeeper name during 'a_nettoyer' status. */
+  cleaningAssignedTo?: string;
+  /** ISO timestamp when cleaning timer started. */
+  cleaningStartedAt?: string;
+  /** Target cleaning duration in minutes (default from settings). */
+  cleaningTargetMinutes?: number;
+}
+
+export type PaymentMethodSimple = 'Espèces' | 'Mobile Money' | 'Carte';
+
+export interface ActiveStay {
+  id: string;
+  receiptNumber?: string;
+  roomId: string;
+  roomNumber: string;
+  roomName: string;
+  guestName: string;
+  guestPhone?: string;
+  durationMinutes: number;
+  durationLabel: string;
+  startedAt: string;
+  endsAt: string;
+  amount: number;
+  depositAmount?: number;
+  paymentMethod?: PaymentMethodSimple;
+  notes?: string;
+  cashierName?: string;
+  /** True once user acknowledged/snoozed the expiration alert modal. */
+  alertDismissed: boolean;
+  /** True after the 5-minute gentle reminder was already played. */
+  preAlertPlayed: boolean;
+  /** Timestamp until which the alert is snoozed (e.g. +5 min reminder). */
+  snoozedUntil?: number;
+  /** Timestamp of the last time the alarm rang (used for repeat reminders). */
+  lastAlarmAt?: number;
+  extensionsCount?: number;
+}
+
+export interface StayHistoryItem {
+  id: string;
+  receiptNumber?: string;
+  roomNumber: string;
+  roomName: string;
+  guestName: string;
+  guestPhone?: string;
+  durationLabel: string;
+  startedAt: string;
+  endedAt: string;
+  amount: number;
+  depositAmount?: number;
+  paymentMethod?: PaymentMethodSimple;
+  notes?: string;
+  cashierName?: string;
+  extensions: number;
+}
+
+export type SimpleReservationStatus = 'en_attente' | 'prete' | 'arrivee' | 'annulee';
+
+export interface SimpleReservation {
+  id: string;
+  roomId?: string;
+  roomNumber?: string;
+  roomName?: string;
+  guestName: string;
+  guestPhone: string;
+  arrivalAt: string; // ISO string
+  durationMinutes: number;
+  durationLabel: string;
+  amount: number;
+  depositAmount?: number;
+  notes?: string;
+  status: SimpleReservationStatus;
+  source?: 'local' | 'public';
+  createdAt: string;
+}
+
+export type ExpenseCategory =
+  | 'Ménage'
+  | 'Lessive'
+  | 'Eau / Électricité'
+  | 'Réparations'
+  | 'Fournitures'
+  | 'Autre';
+
+export const EXPENSE_CATEGORIES: ExpenseCategory[] = [
+  'Ménage',
+  'Lessive',
+  'Eau / Électricité',
+  'Réparations',
+  'Fournitures',
+  'Autre',
+];
+
+export interface ExpenseItem {
+  id: string;
+  label: string;
+  category: ExpenseCategory;
+  amount: number;
+  paymentMethod: PaymentMethodSimple;
+  cashierName?: string;
+  createdAt: string;
+}
+
+export interface CashShift {
+  id: string;
+  openedBy: string;
+  openedAt: string;
+  closedAt?: string;
+  openingFloat: number;
+  expectedCash: number;
+  countedCash?: number;
+  difference?: number;
+  cashSalesTotal: number;
+  mobileMoneyTotal: number;
+  cardTotal: number;
+  expensesCashTotal: number;
+  notes?: string;
+  status: 'ouverte' | 'cloturee';
+}
+
+export interface ClientProfile {
+  id: string;
+  phone: string;
+  name: string;
+  notes?: string;
+  vip?: boolean;
+  flagged?: boolean;
+  updatedAt: string;
+}
+
+export interface StaffMember {
+  id: string;
+  name: string;
+  role: StaffRole;
+  pinHash: string;
+  active: boolean;
+}
+
+export type AuditLogCategory =
+  | 'sejour'
+  | 'chambre'
+  | 'menage'
+  | 'caisse'
+  | 'depense'
+  | 'historique'
+  | 'reglages';
+
+export interface AuditLogItem {
+  id: string;
+  createdAt: string;
+  actorName: string;
+  actorRole: StaffRole;
+  category: AuditLogCategory;
+  action: string;
+  target?: string;
+  details?: string;
+}
+
+export interface PricingRules {
+  weekendEnabled: boolean;
+  weekendPercent: number;
+  nightEnabled: boolean;
+  nightStartHour: number;
+  nightEndHour: number;
+  nightPercent: number;
+  loyaltyEnabled: boolean;
+  loyaltyMinVisits: number;
+  loyaltyPercent: number;
+}
+
+export const DEFAULT_PRICING_RULES: PricingRules = {
+  weekendEnabled: false,
+  weekendPercent: 15,
+  nightEnabled: false,
+  nightStartHour: 22,
+  nightEndHour: 6,
+  nightPercent: 10,
+  loyaltyEnabled: true,
+  loyaltyMinVisits: 3,
+  loyaltyPercent: 10,
+};
+
+export interface SimpleSettings {
+  hotelName: string;
+  hotelPhone: string;
+  hotelAddress: string;
+  receiptLogoUrl: string;
+  wifiName: string;
+  wifiPassword: string;
+  receiptFooterNote: string;
+  soundEnabled: boolean;
+  alarmSound: AlarmSoundType;
+  alarmVolume: number;
+  continuousAlarm: boolean;
+  browserPushEnabled: boolean;
+  warn5MinBefore: boolean;
+  pinEnabled: boolean;
+  repeatMinutes: number;
+  /** Sequential receipt counter (e.g. 1 -> REC-0001). */
+  nextReceiptSeq: number;
+  /** Default payment method for 1-tap room starts. */
+  defaultPaymentMethod: PaymentMethodSimple;
+  /** Open printable receipt automatically on 1-tap start. */
+  autoOpenReceiptOnQuickStart: boolean;
+  /** Keep screen awake on reception device when supported. */
+  wakeLockEnabled: boolean;
+  /** Default list of housekeepers for room cleaning assignment. */
+  cleaningStaffNames: string[];
+  /** Default target duration for cleaning timer in minutes. */
+  defaultCleaningMinutes: number;
+  /** Dynamic weekend / night / loyalty pricing rules. */
+  pricingRules: PricingRules;
+  /** Connected Firestore hotel/owner UID when cloud sync is active. */
+  cloudHotelId?: string;
+  /** Last successful cloud sync ISO timestamp. */
+  cloudLastSyncAt?: string;
+}
+
+export interface SimpleState {
+  rooms: SimpleRoom[];
+  stays: ActiveStay[];
+  reservations: SimpleReservation[];
+  history: StayHistoryItem[];
+  expenses: ExpenseItem[];
+  cashShifts: CashShift[];
+  clients: ClientProfile[];
+  staff: StaffMember[];
+  auditLog: AuditLogItem[];
+  settings: SimpleSettings;
+}
+
+const STORAGE_KEY = 'lecrin_simple_board_v1';
+
+export const DEFAULT_SIMPLE_SETTINGS: SimpleSettings = {
+  hotelName: "L'Écrin",
+  hotelPhone: '',
+  hotelAddress: '',
+  receiptLogoUrl: '',
+  wifiName: '',
+  wifiPassword: '',
+  receiptFooterNote: 'Merci pour votre confiance.\nConservez ce reçu jusqu’à votre sortie.',
+  soundEnabled: true,
+  alarmSound: 'alarm',
+  alarmVolume: 85,
+  continuousAlarm: true,
+  browserPushEnabled: true,
+  warn5MinBefore: true,
+  pinEnabled: true,
+  repeatMinutes: 2,
+  nextReceiptSeq: 1,
+  defaultPaymentMethod: 'Espèces',
+  autoOpenReceiptOnQuickStart: false,
+  wakeLockEnabled: true,
+  cleaningStaffNames: ['Fatou', 'Mariam', 'Awa'],
+  defaultCleaningMinutes: 20,
+  pricingRules: DEFAULT_PRICING_RULES,
+};
+
+export interface DurationPreset {
+  id: string;
+  label: string;
+  minutes: number;
+  rateKey: keyof Pick<SimpleRoom, 'rate1h' | 'rate2h' | 'rate3h' | 'rate6h' | 'rateNight'> | null;
+}
+
+export const DURATION_PRESETS: DurationPreset[] = [
+  { id: '1h', label: '1 h', minutes: 60, rateKey: 'rate1h' },
+  { id: '2h', label: '2 h', minutes: 120, rateKey: 'rate2h' },
+  { id: '3h', label: '3 h', minutes: 180, rateKey: 'rate3h' },
+  { id: '6h', label: '6 h', minutes: 360, rateKey: 'rate6h' },
+  { id: 'nuit', label: 'Nuitée', minutes: 720, rateKey: 'rateNight' },
+];
+
+export function buildStarterRooms(): SimpleRoom[] {
+  return [
+    {
+      id: 'rm-101',
+      number: '101',
+      name: 'Chambre Ébène',
+      category: 'Standard',
+      imageUrl: BRAND_IMAGES.chambreEbene,
+      rate1h: 8000,
+      rate2h: 12000,
+      rate3h: 16000,
+      rate6h: 25000,
+      rateNight: 42000,
+      status: 'libre',
+    },
+    {
+      id: 'rm-102',
+      number: '102',
+      name: 'Chambre Ambre',
+      category: 'Supérieure',
+      imageUrl: BRAND_IMAGES.chambreAmbre,
+      rate1h: 10000,
+      rate2h: 15000,
+      rate3h: 20000,
+      rate6h: 32000,
+      rateNight: 52000,
+      status: 'occupee',
+    },
+    {
+      id: 'rm-103',
+      number: '103',
+      name: 'Chambre Velours',
+      category: 'Supérieure',
+      imageUrl: BRAND_IMAGES.spaMarbre,
+      rate1h: 10000,
+      rate2h: 15000,
+      rate3h: 20000,
+      rate6h: 32000,
+      rateNight: 52000,
+      status: 'a_nettoyer',
+    },
+    {
+      id: 'rm-104',
+      number: '104',
+      name: 'Salon Terrasse',
+      category: 'Exécutive',
+      imageUrl: BRAND_IMAGES.salonTerrasse,
+      rate1h: 14000,
+      rate2h: 22000,
+      rate3h: 28000,
+      rate6h: 45000,
+      rateNight: 75000,
+      status: 'libre',
+    },
+    {
+      id: 'rm-201',
+      number: '201',
+      name: 'Suite Obsidienne',
+      category: 'Suite',
+      imageUrl: BRAND_IMAGES.suiteObsidienne,
+      rate1h: 20000,
+      rate2h: 32000,
+      rate3h: 42000,
+      rate6h: 65000,
+      rateNight: 115000,
+      status: 'occupee',
+    },
+    {
+      id: 'rm-202',
+      number: '202',
+      name: 'Suite Champagne',
+      category: 'Suite',
+      imageUrl: BRAND_IMAGES.suiteChampagne,
+      rate1h: 20000,
+      rate2h: 32000,
+      rate3h: 42000,
+      rate6h: 65000,
+      rateNight: 115000,
+      status: 'libre',
+    },
+    {
+      id: 'rm-203',
+      number: '203',
+      name: 'Chambre Exécutive',
+      category: 'Exécutive',
+      imageUrl: BRAND_IMAGES.executive,
+      rate1h: 14000,
+      rate2h: 22000,
+      rate3h: 28000,
+      rate6h: 45000,
+      rateNight: 75000,
+      status: 'libre',
+    },
+    {
+      id: 'rm-204',
+      number: '204',
+      name: 'Suite Royale',
+      category: 'Suite',
+      imageUrl: BRAND_IMAGES.suiteRoyale,
+      rate1h: 18000,
+      rate2h: 28000,
+      rate3h: 38000,
+      rate6h: 58000,
+      rateNight: 98000,
+      status: 'libre',
+    },
+  ];
+}
+
+export function buildInitialSimpleState(): SimpleState {
+  const now = Date.now();
+  const rooms = buildStarterRooms();
+  const stays: ActiveStay[] = [
+    {
+      id: safeId('stay'),
+      receiptNumber: 'REC-0003',
+      roomId: 'rm-102',
+      roomNumber: '102',
+      roomName: 'Chambre Ambre',
+      guestName: 'Client de passage',
+      durationMinutes: 120,
+      durationLabel: '2 h',
+      startedAt: new Date(now - 117 * 60 * 1000).toISOString(),
+      endsAt: new Date(now + 3 * 60 * 1000).toISOString(),
+      amount: 15000,
+      depositAmount: 15000,
+      paymentMethod: 'Espèces',
+      cashierName: 'Gérant',
+      alertDismissed: false,
+      preAlertPlayed: true,
+    },
+    {
+      id: safeId('stay'),
+      receiptNumber: 'REC-0004',
+      roomId: 'rm-201',
+      roomNumber: '201',
+      roomName: 'Suite Obsidienne',
+      guestName: 'Kouassi Yao',
+      guestPhone: '0748129034',
+      durationMinutes: 120,
+      durationLabel: '2 h',
+      startedAt: new Date(now - 38 * 60 * 1000).toISOString(),
+      endsAt: new Date(now + 82 * 60 * 1000).toISOString(),
+      amount: 32000,
+      depositAmount: 20000,
+      paymentMethod: 'Mobile Money',
+      cashierName: 'Gérant',
+      alertDismissed: false,
+      preAlertPlayed: false,
+    },
+  ];
+
+  const history: StayHistoryItem[] = [
+    {
+      id: 'hist-1',
+      receiptNumber: 'REC-0001',
+      roomNumber: '103',
+      roomName: 'Chambre Velours',
+      guestName: 'Client de passage',
+      durationLabel: '2 h',
+      startedAt: new Date(now - 4 * 3600 * 1000).toISOString(),
+      endedAt: new Date(now - 2 * 3600 * 1000).toISOString(),
+      amount: 15000,
+      depositAmount: 15000,
+      paymentMethod: 'Espèces',
+      cashierName: 'Gérant',
+      extensions: 0,
+    },
+    {
+      id: 'hist-2',
+      receiptNumber: 'REC-0002',
+      roomNumber: '202',
+      roomName: 'Suite Champagne',
+      guestName: 'Aïcha Touré',
+      guestPhone: '0707554433',
+      durationLabel: '3 h',
+      startedAt: new Date(now - 6 * 3600 * 1000).toISOString(),
+      endedAt: new Date(now - 3 * 3600 * 1000).toISOString(),
+      amount: 42000,
+      depositAmount: 42000,
+      paymentMethod: 'Mobile Money',
+      cashierName: 'Gérant',
+      extensions: 0,
+    },
+  ];
+
+  const reservations: SimpleReservation[] = [
+    {
+      id: safeId('res'),
+      roomId: 'rm-104',
+      roomNumber: '104',
+      roomName: 'Salon Terrasse',
+      guestName: 'Moussa Diallo',
+      guestPhone: '2250701020304',
+      arrivalAt: new Date(now + 75 * 60 * 1000).toISOString(),
+      durationMinutes: 120,
+      durationLabel: '2 h',
+      amount: 22000,
+      depositAmount: 0,
+      notes: 'Allumer la clim avant son arrivée',
+      status: 'en_attente',
+      source: 'local',
+      createdAt: new Date(now - 20 * 60 * 1000).toISOString(),
+    },
+  ];
+
+  return {
+    rooms,
+    stays,
+    reservations,
+    history,
+    expenses: [],
+    cashShifts: [],
+    clients: [],
+    staff: [],
+    auditLog: [],
+    settings: { ...DEFAULT_SIMPLE_SETTINGS, nextReceiptSeq: 5 },
+  };
+}
+
+function hydrateSimpleState(parsed: Partial<SimpleState>): SimpleState {
+  const rawPricing = parsed.settings?.pricingRules;
+  const pricingRules: PricingRules = {
+    ...DEFAULT_PRICING_RULES,
+    ...(rawPricing || {}),
+    weekendEnabled: Boolean(rawPricing?.weekendEnabled),
+    weekendPercent: Math.max(0, Math.min(200, Number(rawPricing?.weekendPercent ?? DEFAULT_PRICING_RULES.weekendPercent))),
+    nightEnabled: Boolean(rawPricing?.nightEnabled),
+    nightStartHour: Math.max(0, Math.min(23, Math.floor(Number(rawPricing?.nightStartHour ?? DEFAULT_PRICING_RULES.nightStartHour)))),
+    nightEndHour: Math.max(0, Math.min(23, Math.floor(Number(rawPricing?.nightEndHour ?? DEFAULT_PRICING_RULES.nightEndHour)))),
+    nightPercent: Math.max(0, Math.min(200, Number(rawPricing?.nightPercent ?? DEFAULT_PRICING_RULES.nightPercent))),
+    loyaltyEnabled:
+      typeof rawPricing?.loyaltyEnabled === 'boolean'
+        ? rawPricing.loyaltyEnabled
+        : DEFAULT_PRICING_RULES.loyaltyEnabled,
+    loyaltyMinVisits: Math.max(1, Math.min(100, Math.floor(Number(rawPricing?.loyaltyMinVisits ?? DEFAULT_PRICING_RULES.loyaltyMinVisits)))),
+    loyaltyPercent: Math.max(0, Math.min(80, Number(rawPricing?.loyaltyPercent ?? DEFAULT_PRICING_RULES.loyaltyPercent))),
+  };
+
+  const settings: SimpleSettings = {
+    ...DEFAULT_SIMPLE_SETTINGS,
+    ...(parsed.settings || {}),
+    hotelName: parsed.settings?.hotelName || DEFAULT_SIMPLE_SETTINGS.hotelName,
+    hotelPhone: parsed.settings?.hotelPhone ?? '',
+    hotelAddress: parsed.settings?.hotelAddress ?? '',
+    receiptLogoUrl: parsed.settings?.receiptLogoUrl ?? '',
+    wifiName: parsed.settings?.wifiName ?? '',
+    wifiPassword: parsed.settings?.wifiPassword ?? '',
+    receiptFooterNote:
+      parsed.settings?.receiptFooterNote ?? DEFAULT_SIMPLE_SETTINGS.receiptFooterNote,
+    nextReceiptSeq:
+      typeof parsed.settings?.nextReceiptSeq === 'number' && parsed.settings.nextReceiptSeq >= 1
+        ? Math.floor(parsed.settings.nextReceiptSeq)
+        : 1,
+    defaultPaymentMethod:
+      parsed.settings?.defaultPaymentMethod || DEFAULT_SIMPLE_SETTINGS.defaultPaymentMethod,
+    autoOpenReceiptOnQuickStart: Boolean(parsed.settings?.autoOpenReceiptOnQuickStart),
+    wakeLockEnabled:
+      typeof parsed.settings?.wakeLockEnabled === 'boolean'
+        ? parsed.settings.wakeLockEnabled
+        : DEFAULT_SIMPLE_SETTINGS.wakeLockEnabled,
+    cleaningStaffNames:
+      Array.isArray(parsed.settings?.cleaningStaffNames)
+        ? parsed.settings.cleaningStaffNames.filter((s) => typeof s === 'string' && s.trim().length > 0)
+        : DEFAULT_SIMPLE_SETTINGS.cleaningStaffNames,
+    defaultCleaningMinutes:
+      typeof parsed.settings?.defaultCleaningMinutes === 'number' &&
+      parsed.settings.defaultCleaningMinutes >= 5
+        ? Math.min(180, Math.floor(parsed.settings.defaultCleaningMinutes))
+        : DEFAULT_SIMPLE_SETTINGS.defaultCleaningMinutes,
+    pricingRules,
+  };
+
+  return {
+    rooms: Array.isArray(parsed.rooms) ? parsed.rooms : [],
+    stays: Array.isArray(parsed.stays) ? parsed.stays : [],
+    reservations: Array.isArray(parsed.reservations) ? parsed.reservations : [],
+    history: Array.isArray(parsed.history) ? parsed.history : [],
+    expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [],
+    cashShifts: Array.isArray(parsed.cashShifts) ? parsed.cashShifts : [],
+    clients: Array.isArray(parsed.clients) ? parsed.clients : [],
+    staff: Array.isArray(parsed.staff) ? parsed.staff : [],
+    auditLog: Array.isArray(parsed.auditLog) ? parsed.auditLog : [],
+    settings,
+  };
+}
+
+export function loadSimpleState(): SimpleState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<SimpleState>;
+      if (Array.isArray(parsed.rooms)) {
+        return hydrateSimpleState(parsed);
+      }
+    }
+  } catch {
+    // Fallback to initial starter state
+  }
+  const initial = buildInitialSimpleState();
+  saveSimpleState(initial);
+  return initial;
+}
+
+export function saveSimpleState(state: SimpleState): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function formatTimerHMS(diffMs: number): string {
+  const absSec = Math.floor(Math.abs(diffMs) / 1000);
+  const h = Math.floor(absSec / 3600);
+  const m = Math.floor((absSec % 3600) / 60);
+  const s = absSec % 60;
+  const pad = (v: number) => String(v).padStart(2, '0');
+  if (h > 0) return `${pad(h)}:${pad(m)}:${pad(s)}`;
+  return `${pad(m)}:${pad(s)}`;
+}
+
+export function formatDurationFrench(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (m === 0) return `${h} h`;
+  return `${h} h ${m} min`;
+}
+
+export function isSameLocalDay(isoDate: string, refNowMs: number): boolean {
+  const d = new Date(isoDate);
+  const ref = new Date(refNowMs);
+  return (
+    d.getFullYear() === ref.getFullYear() &&
+    d.getMonth() === ref.getMonth() &&
+    d.getDate() === ref.getDate()
+  );
+}
+
+export function normalizePhoneKey(phone: string): string {
+  return phone.replace(/\D/g, '');
+}
+
+/** Strips spaces/punctuation to produce a safe tel: link. */
+export function buildTelHref(phone: string): string {
+  const cleaned = phone.replace(/[^\d+]/g, '');
+  return `tel:${cleaned}`;
+}
+
+/** Produces a safe WhatsApp link with a pre-filled reminder message. */
+export function buildWhatsAppHref(phone: string, message: string): string {
+  const digits = phone.replace(/\D/g, '');
+  const encoded = encodeURIComponent(message);
+  return `https://wa.me/${digits}?text=${encoded}`;
+}
+
+/** Calculates price for any custom duration based on the room's hourly rate & presets. */
+export function calculateRoomPrice(room: SimpleRoom | undefined, durationMinutes: number): number {
+  if (!room || durationMinutes <= 0) return 0;
+  if (durationMinutes === 60) return room.rate1h;
+  if (durationMinutes === 120 && room.rate2h > 0) return room.rate2h;
+  if (durationMinutes === 180 && room.rate3h > 0) return room.rate3h;
+  if (durationMinutes === 360 && room.rate6h > 0) return room.rate6h;
+  if (durationMinutes === 720 && room.rateNight > 0) return room.rateNight;
+  const raw = (room.rate1h / 60) * durationMinutes;
+  return Math.max(0, Math.round(raw / 100) * 100);
+}
+
+/** Applies configured weekend surcharge, night surcharge, and loyalty discount rules. */
+export function computeAdjustedRoomPrice(params: {
+  basePrice: number;
+  atDate?: Date;
+  clientVisits?: number;
+  clientVip?: boolean;
+  rules?: PricingRules;
+}): {
+  basePrice: number;
+  finalPrice: number;
+  appliedRules: string[];
+} {
+  const base = Math.max(0, Math.round(params.basePrice || 0));
+  const rules = params.rules;
+  if (!rules || base <= 0) {
+    return { basePrice: base, finalPrice: base, appliedRules: [] };
+  }
+
+  const now = params.atDate || new Date();
+  const day = now.getDay(); // 0=Sun, 5=Fri, 6=Sat
+  const hour = now.getHours();
+  let multiplier = 1;
+  const appliedRules: string[] = [];
+
+  // Weekend: Friday >= 18h, Saturday all day, Sunday all day
+  const isWeekend = day === 6 || day === 0 || (day === 5 && hour >= 18);
+  if (rules.weekendEnabled && rules.weekendPercent > 0 && isWeekend) {
+    multiplier += rules.weekendPercent / 100;
+    appliedRules.push(`+${rules.weekendPercent}% week-end`);
+  }
+
+  // Night window (supports wrap-around e.g. 22h -> 06h)
+  const startH = rules.nightStartHour;
+  const endH = rules.nightEndHour;
+  const isNight =
+    startH > endH ? hour >= startH || hour < endH : hour >= startH && hour < endH;
+  if (rules.nightEnabled && rules.nightPercent > 0 && isNight) {
+    multiplier += rules.nightPercent / 100;
+    appliedRules.push(`+${rules.nightPercent}% nuit`);
+  }
+
+  // Loyalty discount for VIP or returning guests meeting threshold
+  const visits = params.clientVisits || 0;
+  const qualifiesLoyalty = Boolean(params.clientVip) || visits >= rules.loyaltyMinVisits;
+  if (rules.loyaltyEnabled && rules.loyaltyPercent > 0 && qualifiesLoyalty) {
+    multiplier *= 1 - rules.loyaltyPercent / 100;
+    appliedRules.push(`-${rules.loyaltyPercent}% fidélité`);
+  }
+
+  if (appliedRules.length === 0) {
+    return { basePrice: base, finalPrice: base, appliedRules: [] };
+  }
+
+  const finalPrice = Math.max(0, Math.round((base * multiplier) / 100) * 100);
+  return { basePrice: base, finalPrice, appliedRules };
+}
+
+/** Creates a structured sensitive-action audit entry. */
+export function createAuditEntry(params: {
+  actorName: string;
+  actorRole: StaffRole;
+  category: AuditLogCategory;
+  action: string;
+  target?: string;
+  details?: string;
+}): AuditLogItem {
+  return {
+    id: safeId('aud'),
+    createdAt: new Date().toISOString(),
+    actorName: params.actorName || 'Gérant',
+    actorRole: params.actorRole,
+    category: params.category,
+    action: params.action,
+    ...(params.target ? { target: params.target } : {}),
+    ...(params.details ? { details: params.details } : {}),
+  };
+}
+
+/** Formats sequential human-readable receipt number (e.g. REC-0001). */
+export function formatSequentialReceiptNumber(seq: number): string {
+  const safeSeq = Math.max(1, Math.floor(seq || 1));
+  return `REC-${String(safeSeq).padStart(4, '0')}`;
+}
+
+/** Short fallback receipt reference. */
+export function generateReceiptNumber(seq?: number): string {
+  if (typeof seq === 'number' && seq >= 1) {
+    return formatSequentialReceiptNumber(seq);
+  }
+  const now = new Date();
+  const dd = String(now.getDate()).padStart(2, '0');
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const rand = String(Math.floor(1000 + Math.random() * 9000));
+  return `REC-${mm}${dd}-${rand}`;
+}
+
+/** Computes deposit paid vs remaining due for any stay or reservation. */
+export function getBalanceBreakdown(amount: number, depositAmount?: number): {
+  paid: number;
+  remaining: number;
+} {
+  const total = Math.max(0, Math.round(amount || 0));
+  const rawDeposit = typeof depositAmount === 'number' ? Math.max(0, Math.round(depositAmount)) : total;
+  const paid = Math.min(total, rawDeposit);
+  return { paid, remaining: Math.max(0, total - paid) };
+}
+
+/** Detects overlapping reservation or active stay on the same room. */
+export function findReservationConflict(params: {
+  roomId?: string;
+  arrivalAtIso: string;
+  durationMinutes: number;
+  excludeReservationId?: string;
+  reservations: SimpleReservation[];
+  stays: ActiveStay[];
+}): string | null {
+  const { roomId, arrivalAtIso, durationMinutes, excludeReservationId, reservations, stays } = params;
+  if (!roomId) return null;
+  const startMs = new Date(arrivalAtIso).getTime();
+  if (isNaN(startMs)) return null;
+  const endMs = startMs + Math.max(15, durationMinutes) * 60 * 1000;
+
+  // Check active stay overlap
+  const stay = stays.find((s) => s.roomId === roomId);
+  if (stay) {
+    const sStart = new Date(stay.startedAt).getTime();
+    const sEnd = new Date(stay.endsAt).getTime();
+    if (startMs < sEnd && endMs > sStart) {
+      return `Chambre occupée jusqu’à ${new Date(stay.endsAt).toLocaleTimeString('fr-FR', {
+        hour: '2-digit',
+        minute: '2-digit',
+      })} (${stay.guestName}).`;
+    }
+  }
+
+  // Check other pending/ready reservations overlap
+  for (const r of reservations) {
+    if (r.id === excludeReservationId) continue;
+    if (r.roomId !== roomId) continue;
+    if (r.status === 'arrivee' || r.status === 'annulee') continue;
+    const rStart = new Date(r.arrivalAt).getTime();
+    const rEnd = rStart + Math.max(15, r.durationMinutes) * 60 * 1000;
+    if (startMs < rEnd && endMs > rStart) {
+      return `Conflit avec la réservation de ${r.guestName} (${new Date(r.arrivalAt).toLocaleTimeString('fr-FR', {
+        hour: '2-digit',
+        minute: '2-digit',
+      })} – ${new Date(rEnd).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}).`;
+    }
+  }
+  return null;
+}
+
+/** Builds a ready-to-share message clients can use to contact the hotel and book a room. */
+export function buildClientBookingText(settings: SimpleSettings, rooms: SimpleRoom[]): string {
+  const header = `Réservation — ${settings.hotelName}`;
+  const contact = settings.hotelPhone ? `Tél / WhatsApp : ${settings.hotelPhone}` : '';
+  const addr = settings.hotelAddress ? `Adresse : ${settings.hotelAddress}` : '';
+  const sampleRates = rooms
+    .slice(0, 6)
+    .map((r) => `• Ch. ${r.number} (${r.name}) : ${r.rate1h.toLocaleString('fr-FR')} FCFA / h`)
+    .join('\n');
+  return [
+    header,
+    contact,
+    addr,
+    '',
+    'Tarifs par heure :',
+    sampleRates,
+    '',
+    'Pour réserver avant votre arrivée, envoyez :',
+    '1. Nom',
+    '2. Chambre souhaitée',
+    '3. Heure d’arrivée & durée',
+  ]
+    .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
+    .join('\n');
+}
+
+/** Validates and parses a previously exported JSON backup of SimpleState (supports empty room lists too). */
+export function parseBackupJson(raw: string): SimpleState | null {
+  try {
+    const parsed = JSON.parse(raw) as Partial<SimpleState>;
+    if (!Array.isArray(parsed.rooms)) return null;
+    return hydrateSimpleState(parsed);
+  } catch {
+    return null;
+  }
+}
+
+export interface AggregatedClient {
+  phoneKey: string;
+  phone: string;
+  name: string;
+  visits: number;
+  totalSpent: number;
+  lastVisitAt: string;
+  notes?: string;
+  vip?: boolean;
+  flagged?: boolean;
+}
+
+/** Merges saved client notes/flags with real visit counts from history, stays, and reservations. */
+export function buildClientDirectory(state: SimpleState): AggregatedClient[] {
+  const map = new Map<string, AggregatedClient>();
+
+  const ensure = (phone: string, fallbackName: string, dateIso: string): AggregatedClient | null => {
+    const key = normalizePhoneKey(phone);
+    if (key.length < 6) return null;
+    const existing = map.get(key);
+    if (existing) {
+      if (new Date(dateIso).getTime() > new Date(existing.lastVisitAt).getTime()) {
+        existing.lastVisitAt = dateIso;
+        if (fallbackName && fallbackName !== 'Client de passage' && fallbackName !== 'Client') {
+          existing.name = fallbackName;
+        }
+      }
+      return existing;
+    }
+    const created: AggregatedClient = {
+      phoneKey: key,
+      phone: phone.trim(),
+      name: fallbackName || 'Client',
+      visits: 0,
+      totalSpent: 0,
+      lastVisitAt: dateIso,
+    };
+    map.set(key, created);
+    return created;
+  };
+
+  for (const h of state.history) {
+    if (!h.guestPhone) continue;
+    const c = ensure(h.guestPhone, h.guestName, h.endedAt);
+    if (c) {
+      c.visits += 1;
+      c.totalSpent += h.amount;
+    }
+  }
+  for (const s of state.stays) {
+    if (!s.guestPhone) continue;
+    const c = ensure(s.guestPhone, s.guestName, s.startedAt);
+    if (c) {
+      c.visits += 1;
+      c.totalSpent += s.amount;
+    }
+  }
+  for (const r of state.reservations) {
+    if (!r.guestPhone) continue;
+    ensure(r.guestPhone, r.guestName, r.createdAt);
+  }
+  for (const profile of state.clients) {
+    const key = normalizePhoneKey(profile.phone);
+    if (key.length < 6) continue;
+    const existing = map.get(key);
+    if (existing) {
+      existing.name = profile.name || existing.name;
+      existing.notes = profile.notes;
+      existing.vip = profile.vip;
+      existing.flagged = profile.flagged;
+      if (new Date(profile.updatedAt).getTime() > new Date(existing.lastVisitAt).getTime()) {
+        existing.lastVisitAt = profile.updatedAt;
+      }
+    } else {
+      map.set(key, {
+        phoneKey: key,
+        phone: profile.phone,
+        name: profile.name,
+        visits: 0,
+        totalSpent: 0,
+        lastVisitAt: profile.updatedAt,
+        notes: profile.notes,
+        vip: profile.vip,
+        flagged: profile.flagged,
+      });
+    }
+  }
+
+  return Array.from(map.values()).sort(
+    (a, b) => new Date(b.lastVisitAt).getTime() - new Date(a.lastVisitAt).getTime()
+  );
+}

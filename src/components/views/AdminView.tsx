@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Lock, Plus, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { Check, Lock, Plus, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { formatFCFA, safeId } from '../../lib/format';
+import { PIN_ROLE_META, PIN_ROLE_ORDER, PinRole } from '../../lib/pinAuth';
 import { BRAND_IMAGES, SUITE_GALLERY } from '../../lib/seedData';
 import { ROLE_LABELS, Room, RoomCategory, UserRole } from '../../types';
 import { LuxuryImage, Modal, SectionHeader } from '../ui/Shared';
@@ -19,13 +20,17 @@ export function AdminView() {
     isPinSession,
     pinLockEnabled,
     customImages,
+    getRoomGallery,
+    addImageToRoomGallery,
+    removeImageFromRoomGallery,
+    setPrimaryRoomImage,
     uploadCustomImages,
     updateSettings,
     saveRoom,
     deleteRoom,
     updateUserRole,
     initializeDemoData,
-    updatePinCode,
+    updateRolePin,
     togglePinLockEnabled,
     lockApp,
     signIn,
@@ -38,7 +43,8 @@ export function AdminView() {
     setForm(settings);
   }, [settings]);
 
-  // PIN change state
+  // Role PIN change state
+  const [selectedPinRole, setSelectedPinRole] = useState<PinRole>('super_admin');
   const [currentPin, setCurrentPin] = useState('');
   const [newPin, setNewPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
@@ -131,13 +137,16 @@ export function AdminView() {
       return;
     }
     setPinSaving(true);
-    const res = await updatePinCode(currentPin, newPin);
+    const res = await updateRolePin(selectedPinRole, currentPin, newPin);
     setPinSaving(false);
     if (!res.ok) {
       setPinMsg({ type: 'error', text: res.error || 'Modification impossible.' });
       return;
     }
-    setPinMsg({ type: 'success', text: 'Votre code PIN a été modifié avec succès.' });
+    setPinMsg({
+      type: 'success',
+      text: `Code PIN ${PIN_ROLE_META[selectedPinRole].label} mis à jour avec succès.`,
+    });
     setCurrentPin('');
     setNewPin('');
     setConfirmPin('');
@@ -442,18 +451,44 @@ export function AdminView() {
         </div>
       )}
 
-      {/* Security & PIN tab */}
+      {/* Security & Multi-Role PIN tab */}
       {tab === 'security' && (
-        <div className="grid lg:grid-cols-12 gap-6 max-w-4xl">
+        <div className="grid lg:grid-cols-12 gap-6 max-w-5xl">
           <form
             onSubmit={handleChangePin}
             className="lg:col-span-7 bg-[#131317] border border-white/8 rounded-2xl p-6 space-y-5"
           >
             <div>
-              <h2 className="font-display text-2xl text-[#F5F2EB]">Modifier le code PIN</h2>
+              <h2 className="font-display text-2xl text-[#F5F2EB]">Codes PIN par rôle</h2>
               <p className="text-xs text-[#A6A095] mt-1">
-                Choisissez un code numérique de 4 à 8 chiffres. Il est stocké chiffré (SHA-256) sur cet appareil.
+                Chaque rôle dispose d’un code distinct (4 à 8 chiffres), stocké chiffré (SHA-256) sur cet appareil.
               </p>
+            </div>
+
+            {/* Role selector cards */}
+            <div className="grid sm:grid-cols-3 gap-2.5">
+              {PIN_ROLE_ORDER.map((rKey) => {
+                const meta = PIN_ROLE_META[rKey];
+                const active = selectedPinRole === rKey;
+                return (
+                  <button
+                    key={rKey}
+                    type="button"
+                    onClick={() => {
+                      setSelectedPinRole(rKey);
+                      setPinMsg(null);
+                    }}
+                    className={`p-3 rounded-xl border text-left transition-colors ${
+                      active
+                        ? 'border-[#D4AF6A] bg-[#D4AF6A]/12 text-[#F5F2EB]'
+                        : 'border-white/10 bg-[#0B0B0D]/60 text-[#A6A095] hover:border-white/25 hover:text-[#F5F2EB]'
+                    }`}
+                  >
+                    <p className={`text-xs font-semibold ${active ? 'text-[#E4C585]' : ''}`}>{meta.label}</p>
+                    <p className="text-[11px] text-[#A6A095] mt-1 leading-snug line-clamp-2">{meta.description}</p>
+                  </button>
+                );
+              })}
             </div>
 
             {pinMsg && (
@@ -470,7 +505,11 @@ export function AdminView() {
 
             <div className="space-y-4">
               <div>
-                <label className="block text-xs text-[#A6A095] mb-1.5">Code PIN actuel</label>
+                <label className="block text-xs text-[#A6A095] mb-1.5">
+                  {selectedPinRole === 'super_admin'
+                    ? 'Code PIN Direction actuel'
+                    : `Code PIN ${PIN_ROLE_META[selectedPinRole].label} actuel ou PIN Direction`}
+                </label>
                 <input
                   type="password"
                   inputMode="numeric"
@@ -485,7 +524,9 @@ export function AdminView() {
               </div>
               <div className="grid sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs text-[#A6A095] mb-1.5">Nouveau code PIN</label>
+                  <label className="block text-xs text-[#A6A095] mb-1.5">
+                    Nouveau PIN {PIN_ROLE_META[selectedPinRole].label}
+                  </label>
                   <input
                     type="password"
                     inputMode="numeric"
@@ -521,7 +562,9 @@ export function AdminView() {
                 disabled={pinSaving}
                 className="px-6 py-2.5 rounded-lg bg-[#D4AF6A] text-[#0B0B0D] text-xs font-semibold hover:bg-[#E4C585] disabled:opacity-50"
               >
-                {pinSaving ? 'Mise à jour…' : 'Enregistrer le nouveau PIN'}
+                {pinSaving
+                  ? 'Mise à jour…'
+                  : `Enregistrer le PIN ${PIN_ROLE_META[selectedPinRole].label}`}
               </button>
               <button
                 type="button"
@@ -647,30 +690,86 @@ export function AdminView() {
             </div>
           </div>
 
-          {/* Photo picker inside room modal */}
-          <div className="space-y-2 pt-2 border-t border-white/8">
+          {/* Photo & carousel picker inside room modal */}
+          <div className="space-y-3 pt-2 border-t border-white/8">
             <div className="flex items-center justify-between gap-2">
-              <label className="text-xs text-[#A6A095]">Visuel de la chambre</label>
+              <label className="text-xs text-[#A6A095]">
+                {editingRoom
+                  ? `Carrousel de la chambre (${getRoomGallery(rooms.find((x) => x.id === editingRoom.id) || editingRoom).length} photos)`
+                  : 'Photo principale'}
+              </label>
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 className="inline-flex items-center gap-1.5 text-xs text-[#E4C585] hover:text-[#D4AF6A]"
               >
                 <Upload className="w-3.5 h-3.5" />
-                <span>Importer une photo</span>
+                <span>Importer des photos</span>
               </button>
               <input
                 ref={fileInputRef}
                 type="file"
                 accept="image/*"
+                multiple
                 className="hidden"
                 onChange={async (e) => {
                   const created = await uploadCustomImages(e.target.files || [], rCategory);
-                  if (created[0]) setRImageUrl(created[0].ref);
+                  if (created.length > 0) {
+                    setRImageUrl(created[0].ref);
+                    if (editingRoom) {
+                      for (const entry of created) {
+                        await addImageToRoomGallery(editingRoom, entry.ref);
+                      }
+                    }
+                  }
                   e.target.value = '';
                 }}
               />
             </div>
+
+            {editingRoom && (() => {
+              const liveRoom = rooms.find((x) => x.id === editingRoom.id) || editingRoom;
+              const currentGallery = getRoomGallery(liveRoom);
+              if (currentGallery.length === 0) return null;
+              return (
+                <div className="flex flex-wrap gap-2">
+                  {currentGallery.map((url, idx) => {
+                    const isPrimary = rImageUrl === url;
+                    return (
+                      <div
+                        key={url}
+                        className={`relative w-16 h-12 rounded-lg overflow-hidden border ${
+                          isPrimary ? 'border-[#D4AF6A] ring-1 ring-[#D4AF6A]' : 'border-white/15'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setRImageUrl(url);
+                            await setPrimaryRoomImage(liveRoom, url);
+                          }}
+                          title="Définir comme photo principale"
+                          className="w-full h-full"
+                        >
+                          <LuxuryImage src={url} alt={`Photo ${idx + 1}`} className="w-full h-full object-cover" />
+                        </button>
+                        {currentGallery.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => removeImageFromRoomGallery(liveRoom, url)}
+                            className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/80 text-white flex items-center justify-center hover:bg-[#C85A53]"
+                            aria-label="Retirer du carrousel"
+                          >
+                            <X className="w-2.5 h-2.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+
             <div className="grid grid-cols-5 gap-2">
               {[
                 ...customImages.map((c) => ({ id: c.id, url: c.ref, label: c.label })),
@@ -679,19 +778,39 @@ export function AdminView() {
                 .slice(0, 10)
                 .map((thumb) => {
                   const active = rImageUrl === thumb.url;
+                  const liveRoom = editingRoom ? rooms.find((x) => x.id === editingRoom.id) || editingRoom : null;
+                  const inCarousel = liveRoom ? getRoomGallery(liveRoom).includes(thumb.url) : active;
                   return (
                     <button
                       key={thumb.id}
                       type="button"
-                      onClick={() => setRImageUrl(thumb.url)}
+                      onClick={async () => {
+                        if (liveRoom) {
+                          if (!inCarousel) {
+                            await addImageToRoomGallery(liveRoom, thumb.url);
+                          } else {
+                            setRImageUrl(thumb.url);
+                          }
+                        } else {
+                          setRImageUrl(thumb.url);
+                        }
+                      }}
                       title={thumb.label}
                       className={`relative aspect-[4/3] rounded-lg overflow-hidden border ${
-                        active ? 'border-[#D4AF6A] ring-1 ring-[#D4AF6A]' : 'border-white/10'
+                        active
+                          ? 'border-[#D4AF6A] ring-1 ring-[#D4AF6A]'
+                          : inCarousel
+                          ? 'border-[#3FA678]/80'
+                          : 'border-white/10'
                       }`}
                     >
                       <LuxuryImage src={thumb.url} alt={thumb.label} className="w-full h-full object-cover" />
-                      {active && (
-                        <span className="absolute inset-0 bg-[#0B0B0D]/40 flex items-center justify-center text-[#D4AF6A]">
+                      {inCarousel && (
+                        <span
+                          className={`absolute inset-0 bg-[#0B0B0D]/40 flex items-center justify-center ${
+                            active ? 'text-[#D4AF6A]' : 'text-[#3FA678]'
+                          }`}
+                        >
                           <Check className="w-4 h-4" />
                         </span>
                       )}

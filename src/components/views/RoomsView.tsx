@@ -37,9 +37,14 @@ export function RoomsView() {
     nowMs,
     profile,
     customImages,
+    roomGalleries,
     uploadCustomImages,
     deleteCustomImage,
     assignRoomImage,
+    getRoomGallery,
+    addImageToRoomGallery,
+    removeImageFromRoomGallery,
+    setPrimaryRoomImage,
     setQuickReserveOpen,
     setPreselectedRoomId,
     setRoute,
@@ -61,6 +66,8 @@ export function RoomsView() {
   const [assignTargets, setAssignTargets] = useState<Record<string, string>>({});
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [cardSlideIndex, setCardSlideIndex] = useState<Record<string, number>>({});
+  const [modalSlideIndex, setModalSlideIndex] = useState(0);
 
   const galleryFileInputRef = useRef<HTMLInputElement | null>(null);
   const roomFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -134,9 +141,16 @@ export function RoomsView() {
     setUploading(true);
     try {
       const created = await uploadCustomImages(files, selectedRoom.category);
-      if (created[0]) {
-        await assignRoomImage(selectedRoom, created[0].ref);
-        setSelectedRoom({ ...selectedRoom, imageUrl: created[0].ref });
+      if (created.length > 0) {
+        const currentGallery = getRoomGallery(selectedRoom);
+        for (const entry of created) {
+          await addImageToRoomGallery(selectedRoom, entry.ref);
+        }
+        if (!selectedRoom.imageUrl) {
+          await assignRoomImage(selectedRoom, created[0].ref);
+          setSelectedRoom({ ...selectedRoom, imageUrl: created[0].ref });
+        }
+        setModalSlideIndex(currentGallery.length);
       }
     } finally {
       setUploading(false);
@@ -150,7 +164,20 @@ export function RoomsView() {
     await handleGalleryUpload(e.dataTransfer.files);
   };
 
-  const selectedRes = selectedRoom ? activeResFor(selectedRoom) : undefined;
+  const openRoomModal = (room: Room) => {
+    setSelectedRoom(room);
+    setModalSlideIndex(0);
+  };
+
+  const liveSelectedRoom = selectedRoom
+    ? rooms.find((r) => r.id === selectedRoom.id) || selectedRoom
+    : null;
+  const selectedRoomGallery = liveSelectedRoom ? getRoomGallery(liveSelectedRoom) : [];
+  const safeModalIdx =
+    selectedRoomGallery.length > 0 ? modalSlideIndex % selectedRoomGallery.length : 0;
+  const activeModalPhoto = selectedRoomGallery[safeModalIdx];
+
+  const selectedRes = liveSelectedRoom ? activeResFor(liveSelectedRoom) : undefined;
   const activeLightboxItem = lightboxIndex !== null ? galleryItems[lightboxIndex] : null;
 
   return (
@@ -276,24 +303,72 @@ export function RoomsView() {
             {filtered.map((room) => {
               const res = activeResFor(room);
               const cd = res && res.status === 'en_cours' ? getCountdown(res.expectedCheckOutTime, nowMs) : null;
+              const gallery = getRoomGallery(room);
+              const currentIdx = gallery.length > 0 ? (cardSlideIndex[room.id] || 0) % gallery.length : 0;
+              const displayedUrl = gallery[currentIdx] || room.imageUrl;
               return (
                 <div
                   key={room.id}
-                  onClick={() => setSelectedRoom(room)}
+                  onClick={() => openRoomModal(room)}
                   role="button"
                   tabIndex={0}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') setSelectedRoom(room);
+                    if (e.key === 'Enter' || e.key === ' ') openRoomModal(room);
                   }}
                   className="group bg-[#131317] border border-white/8 hover:border-[#D4AF6A]/40 rounded-2xl overflow-hidden text-left transition-colors cursor-pointer flex flex-col"
                 >
                   <div className="relative aspect-[4/3] overflow-hidden bg-[#1A1A20]">
                     <LuxuryImage
-                      src={room.imageUrl}
+                      src={displayedUrl}
                       alt={room.name}
                       className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-[#131317] via-[#131317]/20 to-transparent" />
+                    {gallery.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setCardSlideIndex((prev) => ({
+                              ...prev,
+                              [room.id]: (currentIdx - 1 + gallery.length) % gallery.length,
+                            }));
+                          }}
+                          className="absolute left-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-[#0B0B0D]/70 border border-white/15 text-[#F5F2EB] flex items-center justify-center opacity-100 sm:opacity-0 sm:group-hover:opacity-100 hover:border-[#D4AF6A]/60 transition-opacity"
+                          aria-label="Photo précédente"
+                        >
+                          <ChevronLeft className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setCardSlideIndex((prev) => ({
+                              ...prev,
+                              [room.id]: (currentIdx + 1) % gallery.length,
+                            }));
+                          }}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-[#0B0B0D]/70 border border-white/15 text-[#F5F2EB] flex items-center justify-center opacity-100 sm:opacity-0 sm:group-hover:opacity-100 hover:border-[#D4AF6A]/60 transition-opacity"
+                          aria-label="Photo suivante"
+                        >
+                          <ChevronRight className="w-4 h-4" />
+                        </button>
+                        <div className="absolute top-2.5 right-3 font-mono text-[10px] tabular-nums text-[#F5F2EB] bg-[#0B0B0D]/70 border border-white/10 px-2 py-0.5 rounded-full">
+                          {currentIdx + 1}/{gallery.length}
+                        </div>
+                        <div className="absolute bottom-11 left-1/2 -translate-x-1/2 flex items-center gap-1.5">
+                          {gallery.map((_, dotIdx) => (
+                            <span
+                              key={dotIdx}
+                              className={`h-1.5 rounded-full transition-all ${
+                                dotIdx === currentIdx ? 'w-4 bg-[#D4AF6A]' : 'w-1.5 bg-white/40'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      </>
+                    )}
                     <div className="absolute bottom-3 left-4 right-4 flex items-end justify-between gap-2">
                       <span className="font-mono text-xl text-[#F5F2EB] tabular-nums">{room.number}</span>
                       <span className={`text-xs font-medium ${statusTextColor(room.status)}`}>
@@ -389,7 +464,11 @@ export function RoomsView() {
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
               {galleryItems.map((item, idx) => {
                 const defaultRoomId = assignTargets[item.id] || rooms[0]?.id || '';
-                const assignedRooms = rooms.filter((r) => r.imageUrl === item.refUrl);
+                const assignedRooms = rooms.filter(
+                  (r) =>
+                    r.imageUrl === item.refUrl ||
+                    (roomGalleries[r.id] || []).includes(item.refUrl)
+                );
 
                 return (
                   <div
@@ -441,13 +520,13 @@ export function RoomsView() {
                       </div>
 
                       {!isHousekeeping && rooms.length > 0 && (
-                        <div className="pt-3 border-t border-white/8 flex items-center gap-2">
+                        <div className="pt-3 border-t border-white/8 space-y-2">
                           <select
                             value={defaultRoomId}
                             onChange={(e) =>
                               setAssignTargets((prev) => ({ ...prev, [item.id]: e.target.value }))
                             }
-                            className="flex-1 h-9 px-2.5 rounded-lg bg-[#0B0B0D] border border-white/12 text-xs text-[#F5F2EB] min-w-0"
+                            className="w-full h-9 px-2.5 rounded-lg bg-[#0B0B0D] border border-white/12 text-xs text-[#F5F2EB]"
                           >
                             {rooms.map((r) => (
                               <option key={r.id} value={r.id}>
@@ -455,16 +534,28 @@ export function RoomsView() {
                               </option>
                             ))}
                           </select>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const room = rooms.find((r) => r.id === defaultRoomId);
-                              if (room) await assignRoomImage(room, item.refUrl);
-                            }}
-                            className="h-9 px-3.5 rounded-lg border border-[#D4AF6A]/45 text-xs font-medium text-[#E4C585] hover:bg-[#D4AF6A]/10 whitespace-nowrap shrink-0"
-                          >
-                            Appliquer
-                          </button>
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const room = rooms.find((r) => r.id === defaultRoomId);
+                                if (room) await addImageToRoomGallery(room, item.refUrl);
+                              }}
+                              className="h-9 px-3 rounded-lg border border-white/14 text-xs font-medium text-[#F5F2EB] hover:border-[#D4AF6A]/45 whitespace-nowrap"
+                            >
+                              + Carrousel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const room = rooms.find((r) => r.id === defaultRoomId);
+                                if (room) await setPrimaryRoomImage(room, item.refUrl);
+                              }}
+                              className="h-9 px-3 rounded-lg border border-[#D4AF6A]/45 text-xs font-medium text-[#E4C585] hover:bg-[#D4AF6A]/10 whitespace-nowrap"
+                            >
+                              Principale
+                            </button>
+                          </div>
                         </div>
                       )}
                     </div>
@@ -568,41 +659,127 @@ export function RoomsView() {
         </div>
       )}
 
-      {/* Hidden single-room uploader */}
+      {/* Hidden single-room multi-file uploader */}
       <input
         ref={roomFileInputRef}
         type="file"
         accept="image/*"
+        multiple
         className="hidden"
         onChange={(e) => handleRoomDirectUpload(e.target.files)}
       />
 
       {/* Room Detail & Actions Modal */}
       <Modal
-        open={!!selectedRoom}
+        open={!!liveSelectedRoom}
         onClose={() => setSelectedRoom(null)}
-        title={selectedRoom ? `Chambre ${selectedRoom.number} — ${selectedRoom.name}` : ''}
+        title={liveSelectedRoom ? `Chambre ${liveSelectedRoom.number} — ${liveSelectedRoom.name}` : ''}
         subtitle={
-          selectedRoom
-            ? `${selectedRoom.category} · ${selectedRoom.wing} · Statut : ${ROOM_STATUS_LABELS[selectedRoom.status]}`
+          liveSelectedRoom
+            ? `${liveSelectedRoom.category} · ${liveSelectedRoom.wing} · Statut : ${ROOM_STATUS_LABELS[liveSelectedRoom.status]}`
             : ''
         }
       >
-        {selectedRoom && (
+        {liveSelectedRoom && (
           <div className="space-y-6">
+            {/* Multi-photo carousel hero */}
+            <div className="space-y-2.5">
+              <div className="relative aspect-[16/10] rounded-xl overflow-hidden bg-[#0B0B0D] border border-white/10">
+                <LuxuryImage
+                  src={activeModalPhoto || liveSelectedRoom.imageUrl}
+                  alt={liveSelectedRoom.name}
+                  className="w-full h-full object-cover"
+                />
+                {selectedRoomGallery.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setModalSlideIndex(
+                          (safeModalIdx - 1 + selectedRoomGallery.length) % selectedRoomGallery.length
+                        )
+                      }
+                      className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-[#0B0B0D]/75 border border-white/15 text-[#F5F2EB] flex items-center justify-center hover:border-[#D4AF6A]"
+                      aria-label="Photo précédente"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setModalSlideIndex((safeModalIdx + 1) % selectedRoomGallery.length)
+                      }
+                      className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-[#0B0B0D]/75 border border-white/15 text-[#F5F2EB] flex items-center justify-center hover:border-[#D4AF6A]"
+                      aria-label="Photo suivante"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                    <span className="absolute top-3 right-3 font-mono text-[11px] tabular-nums bg-[#0B0B0D]/75 border border-white/10 text-[#F5F2EB] px-2.5 py-0.5 rounded-full">
+                      {safeModalIdx + 1} / {selectedRoomGallery.length}
+                    </span>
+                  </>
+                )}
+              </div>
+
+              {!isHousekeeping && selectedRoomGallery.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-1.5">
+                    {selectedRoomGallery.map((url, idx) => (
+                      <button
+                        key={url}
+                        type="button"
+                        onClick={() => setModalSlideIndex(idx)}
+                        className={`w-10 h-8 rounded overflow-hidden border transition-all ${
+                          idx === safeModalIdx ? 'border-[#D4AF6A] ring-1 ring-[#D4AF6A]' : 'border-white/10 opacity-70 hover:opacity-100'
+                        }`}
+                      >
+                        <LuxuryImage src={url} alt={`Photo ${idx + 1}`} className="w-full h-full object-cover" />
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {activeModalPhoto && activeModalPhoto !== liveSelectedRoom.imageUrl && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await setPrimaryRoomImage(liveSelectedRoom, activeModalPhoto);
+                          setModalSlideIndex(0);
+                        }}
+                        className="px-2.5 py-1 rounded border border-[#D4AF6A]/45 text-[11px] text-[#E4C585] hover:bg-[#D4AF6A]/10 whitespace-nowrap"
+                      >
+                        Définir principale
+                      </button>
+                    )}
+                    {activeModalPhoto && selectedRoomGallery.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await removeImageFromRoomGallery(liveSelectedRoom, activeModalPhoto);
+                          setModalSlideIndex(0);
+                        }}
+                        className="px-2.5 py-1 rounded border border-white/12 text-[11px] text-[#C85A53] hover:bg-[#C85A53]/10 whitespace-nowrap"
+                      >
+                        Retirer
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Rates strip */}
             <div className="grid grid-cols-3 gap-2 text-xs">
               <div className="p-3 rounded-lg bg-[#0B0B0D] border border-white/8">
                 <p className="text-[#A6A095]">1 heure</p>
-                <p className="font-mono text-[#F5F2EB] tabular-nums mt-1">{formatFCFA(selectedRoom.rate1h)}</p>
+                <p className="font-mono text-[#F5F2EB] tabular-nums mt-1">{formatFCFA(liveSelectedRoom.rate1h)}</p>
               </div>
               <div className="p-3 rounded-lg bg-[#0B0B0D] border border-white/8">
                 <p className="text-[#A6A095]">2 heures</p>
-                <p className="font-mono text-[#F5F2EB] tabular-nums mt-1">{formatFCFA(selectedRoom.rate2h)}</p>
+                <p className="font-mono text-[#F5F2EB] tabular-nums mt-1">{formatFCFA(liveSelectedRoom.rate2h)}</p>
               </div>
               <div className="p-3 rounded-lg bg-[#0B0B0D] border border-white/8">
                 <p className="text-[#A6A095]">Nuitée</p>
-                <p className="font-mono text-[#D4AF6A] tabular-nums mt-1">{formatFCFA(selectedRoom.rateFullNight)}</p>
+                <p className="font-mono text-[#D4AF6A] tabular-nums mt-1">{formatFCFA(liveSelectedRoom.rateFullNight)}</p>
               </div>
             </div>
 
@@ -622,7 +799,7 @@ export function RoomsView() {
                     <button
                       type="button"
                       onClick={async () => {
-                        await extendReservation(selectedRes, 1, getRoomPackageRate(selectedRoom, '1h'));
+                        await extendReservation(selectedRes, 1, getRoomPackageRate(liveSelectedRoom, '1h'));
                       }}
                       className="px-4 py-2 rounded-lg border border-[#D4AF6A]/40 text-xs text-[#E4C585] hover:bg-[#D4AF6A]/10"
                     >
@@ -631,7 +808,7 @@ export function RoomsView() {
                     <button
                       type="button"
                       onClick={async () => {
-                        await extendReservation(selectedRes, 2, getRoomPackageRate(selectedRoom, '2h'));
+                        await extendReservation(selectedRes, 2, getRoomPackageRate(liveSelectedRoom, '2h'));
                       }}
                       className="px-4 py-2 rounded-lg border border-white/12 text-xs text-[#F5F2EB] hover:bg-white/5"
                     >
@@ -691,27 +868,29 @@ export function RoomsView() {
                 )}
               </div>
             ) : (
-              !isHousekeeping && selectedRoom.status === 'libre' && (
+              !isHousekeeping && liveSelectedRoom.status === 'libre' && (
                 <button
                   type="button"
                   onClick={() => {
-                    const id = selectedRoom.id;
+                    const id = liveSelectedRoom.id;
                     setSelectedRoom(null);
                     setPreselectedRoomId(id);
                     setQuickReserveOpen(true);
                   }}
                   className="w-full py-3 rounded-lg bg-[#D4AF6A] text-[#0B0B0D] text-sm font-semibold hover:bg-[#E4C585] transition-colors"
                 >
-                  Ouvrir un séjour dans la chambre {selectedRoom.number}
+                  Ouvrir un séjour dans la chambre {liveSelectedRoom.number}
                 </button>
               )
             )}
 
-            {/* Photo selector & direct upload for this room */}
+            {/* Photo carousel library & direct multi-upload for this room */}
             {!isHousekeeping && (
               <div className="pt-4 border-t border-white/8 space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs text-[#A6A095]">Visuel de la suite</p>
+                  <p className="text-xs text-[#A6A095]">
+                    Ajouter ou retirer du carrousel ({selectedRoomGallery.length} photo{selectedRoomGallery.length > 1 ? 's' : ''})
+                  </p>
                   <button
                     type="button"
                     onClick={() => roomFileInputRef.current?.click()}
@@ -719,7 +898,7 @@ export function RoomsView() {
                     className="inline-flex items-center gap-1.5 text-xs text-[#E4C585] hover:text-[#D4AF6A]"
                   >
                     <Upload className="w-3.5 h-3.5" />
-                    <span>{uploading ? 'Import…' : 'Importer depuis l’appareil'}</span>
+                    <span>{uploading ? 'Import…' : 'Importer des photos'}</span>
                   </button>
                 </div>
                 <div className="grid grid-cols-5 gap-2">
@@ -727,27 +906,45 @@ export function RoomsView() {
                     ...customImages.map((c) => ({ id: c.id, url: c.ref, label: c.label })),
                     ...SUITE_GALLERY.map((g) => ({ id: g.id, url: g.url, label: g.label })),
                   ]
-                    .slice(0, 10)
+                    .slice(0, 15)
                     .map((thumb) => {
-                      const active = selectedRoom.imageUrl === thumb.url;
+                      const inCarousel = selectedRoomGallery.includes(thumb.url);
+                      const isPrimary = liveSelectedRoom.imageUrl === thumb.url;
                       return (
                         <button
                           key={thumb.id}
                           type="button"
                           onClick={async () => {
-                            await assignRoomImage(selectedRoom, thumb.url);
-                            setSelectedRoom({ ...selectedRoom, imageUrl: thumb.url });
+                            if (inCarousel) {
+                              if (isPrimary) return;
+                              await removeImageFromRoomGallery(liveSelectedRoom, thumb.url);
+                            } else {
+                              await addImageToRoomGallery(liveSelectedRoom, thumb.url);
+                              setModalSlideIndex(selectedRoomGallery.length);
+                            }
                           }}
-                          title={thumb.label}
+                          title={
+                            isPrimary
+                              ? `${thumb.label} (Principale)`
+                              : inCarousel
+                              ? `Retirer ${thumb.label} du carrousel`
+                              : `Ajouter ${thumb.label} au carrousel`
+                          }
                           className={`relative aspect-[4/3] rounded-lg overflow-hidden border transition-all ${
-                            active
+                            isPrimary
                               ? 'border-[#D4AF6A] ring-1 ring-[#D4AF6A]'
-                              : 'border-white/10 hover:border-white/30'
+                              : inCarousel
+                              ? 'border-[#3FA678]/80'
+                              : 'border-white/10 hover:border-white/35'
                           }`}
                         >
                           <LuxuryImage src={thumb.url} alt={thumb.label} className="w-full h-full object-cover" />
-                          {active && (
-                            <span className="absolute inset-0 bg-[#0B0B0D]/40 flex items-center justify-center text-[#D4AF6A]">
+                          {inCarousel && (
+                            <span
+                              className={`absolute inset-0 flex items-center justify-center ${
+                                isPrimary ? 'bg-[#0B0B0D]/45 text-[#D4AF6A]' : 'bg-[#0B0B0D]/40 text-[#3FA678]'
+                              }`}
+                            >
                               <Check className="w-4 h-4" />
                             </span>
                           )}
@@ -755,6 +952,9 @@ export function RoomsView() {
                       );
                     })}
                 </div>
+                <p className="text-[11px] text-[#A6A095]/80">
+                  Or : photo principale · Vert : incluse dans le carrousel. Cliquez pour ajouter ou retirer.
+                </p>
               </div>
             )}
 
@@ -767,20 +967,20 @@ export function RoomsView() {
                     key={st}
                     type="button"
                     onClick={async () => {
-                      await updateRoomStatus(selectedRoom, st);
+                      await updateRoomStatus(liveSelectedRoom, st);
                       if (st === 'maintenance') {
                         await createStaffTask({
-                          roomId: selectedRoom.id,
-                          roomNumber: selectedRoom.number,
+                          roomId: liveSelectedRoom.id,
+                          roomNumber: liveSelectedRoom.number,
                           taskType: 'maintenance',
                           priority: 'urgente',
                           notes: 'Signalé depuis le planning chambres',
                         });
                       }
-                      setSelectedRoom({ ...selectedRoom, status: st });
+                      setSelectedRoom({ ...liveSelectedRoom, status: st });
                     }}
                     className={`py-2 px-3 rounded-lg border text-xs transition-colors ${
-                      selectedRoom.status === st
+                      liveSelectedRoom.status === st
                         ? 'border-[#D4AF6A] text-[#E4C585] bg-[#D4AF6A]/10'
                         : 'border-white/10 text-[#A6A095] hover:text-[#F5F2EB]'
                     }`}
@@ -793,8 +993,8 @@ export function RoomsView() {
                 type="button"
                 onClick={async () => {
                   await createStaffTask({
-                    roomId: selectedRoom.id,
-                    roomNumber: selectedRoom.number,
+                    roomId: liveSelectedRoom.id,
+                    roomNumber: liveSelectedRoom.number,
                     taskType: 'menage_express',
                     priority: 'haute',
                     notes: 'Demande de ménage express depuis la réception',

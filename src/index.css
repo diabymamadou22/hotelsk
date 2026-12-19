@@ -2,33 +2,31 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --color-obsidian: #0B0B0D;
-  --color-charcoal: #131317;
-  --color-elevated: #1A1A20;
-  --color-gold: #D4AF6A;
-  --color-gold-hover: #E4C585;
-  --color-gold-muted: rgba(212, 175, 106, 0.14);
-  --color-ivory: #F5F2EB;
-  --color-stone-warm: #A6A095;
-  --color-emerald-soft: #3FA678;
-  --color-amber-soft: #D99B43;
-  --color-ruby-soft: #C85A53;
-  --font-display: "Cormorant Garamond", Georgia, serif;
-  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --color-canvas: #F6F7F9;
+  --color-surface: #FFFFFF;
+  --color-surface-muted: #EFF1F5;
+  --color-ink: #111827;
+  --color-ink-secondary: #4B5563;
+  --color-ink-muted: #6B7280;
+  --color-line: #E5E7EB;
+  --color-accent: #2563EB;
+  --color-accent-dark: #1D4ED8;
+  --color-ok: #059669;
+  --color-warn: #D97706;
+  --color-danger: #DC2626;
+  --font-display: "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
 @layer base {
   :root {
-    color-scheme: dark;
-    --background: #0B0B0D;
-    --surface: #131317;
-    --surface-elevated: #1A1A20;
-    --foreground: #F5F2EB;
-    --muted: #A6A095;
-    --primary: #D4AF6A;
-    --border-subtle: rgba(255, 255, 255, 0.08);
-    --border-gold: rgba(212, 175, 106, 0.22);
+    color-scheme: light;
+    --background: #F6F7F9;
+    --surface: #FFFFFF;
+    --foreground: #111827;
+    --muted: #6B7280;
+    --border-subtle: #E5E7EB;
   }
 
   html,
@@ -52,7 +50,7 @@
   select,
   input,
   textarea {
-    outline-color: #D4AF6A;
+    outline-color: #2563EB;
   }
 
   .tabular-nums {
@@ -60,48 +58,107 @@
   }
 }
 
-/* Custom sleek dark scrollbar */
+/* Soft subtle scrollbar matching the bright architectural canvas */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #0B0B0D;
+  background: #F6F7F9;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(212, 175, 106, 0.22);
-  border-radius: 3px;
+  background: #CBD5E1;
+  border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(212, 175, 106, 0.4);
+  background: #94A3B8;
 }
 
-/* Safe area padding helper for iOS PWA */
 .pb-safe {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
-.pt-safe {
-  padding-top: max(0.5rem, env(safe-area-inset-top));
+@keyframes alert-ring {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.28);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(220, 38, 38, 0);
+  }
 }
 
-/* Subtle champagne print mode for FNE invoices & financial reports */
+.animate-alert-ring {
+  animation: alert-ring 1.8s ease-in-out infinite;
+}
+
 @media print {
+  @page {
+    margin: 4mm;
+  }
+  html,
   body {
     background: #ffffff !important;
     color: #111111 !important;
+    margin: 0 !important;
+    padding: 0 !important;
   }
   .no-print {
     display: none !important;
   }
-  .print-surface {
+  body.printing-receipt > * {
+    visibility: hidden;
+  }
+  body.printing-receipt #printable-receipt-portal,
+  body.printing-receipt #printable-receipt-portal * {
+    visibility: visible;
+  }
+  body.printing-receipt #printable-receipt-portal {
+    position: fixed !important;
+    inset: 0 !important;
     background: #ffffff !important;
-    color: #111111 !important;
-    border: 1px solid #d4d4d8 !important;
+    display: flex !important;
+    align-items: flex-start !important;
+    justify-content: center !important;
+    padding: 0 !important;
+    margin: 0 !important;
     box-shadow: none !important;
+    border: none !important;
+  }
+  #printable-receipt {
+    width: 76mm !important;
+    max-width: 100% !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 2mm 3mm !important;
+    margin: 0 auto !important;
+    color: #000000 !important;
+  }
+  body.printing-qr > * {
+    visibility: hidden;
+  }
+  body.printing-qr #printable-qr-portal,
+  body.printing-qr #printable-qr-portal * {
+    visibility: visible;
+  }
+  body.printing-qr #printable-qr-portal {
+    position: fixed !important;
+    inset: 0 !important;
+    background: #ffffff !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  #printable-qr-card {
+    width: 100% !important;
+    max-width: 120mm !important;
+    border: 1.5px solid #111827 !important;
+    box-shadow: none !important;
+    margin: 0 auto !important;
   }
 }
 

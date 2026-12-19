@@ -1,8 +1,43 @@
-const PIN_HASH_KEY = 'lecrin_pin_hash_v1';
+export type PinRole = 'super_admin' | 'reception' | 'menage';
+
+export const PIN_ROLE_ORDER: PinRole[] = ['super_admin', 'reception', 'menage'];
+
+export const PIN_ROLE_META: Record<
+  PinRole,
+  { label: string; displayName: string; uid: string; description: string }
+> = {
+  super_admin: {
+    label: 'Direction',
+    displayName: 'Direction (PIN)',
+    uid: 'pin-admin',
+    description: 'Accès complet : tableau de bord, caisse, FNE, stocks, administration et codes PIN.',
+  },
+  reception: {
+    label: 'Réception',
+    displayName: 'Réception (PIN)',
+    uid: 'pin-reception',
+    description: 'Arrivées, séjours, réservations, caisse, factures FNE, fidélité et stocks.',
+  },
+  menage: {
+    label: 'Ménage / Étages',
+    displayName: 'Personnel d’étage (PIN)',
+    uid: 'pin-menage',
+    description: 'Tâches d’étage, statuts des chambres, réassort stocks et alertes internes.',
+  },
+};
+
+const LEGACY_PIN_HASH_KEY = 'lecrin_pin_hash_v1';
+const ROLE_PINS_KEY = 'lecrin_role_pins_v1';
 const PIN_LOCK_ENABLED_KEY = 'lecrin_pin_lock_enabled_v1';
 const PIN_UNLOCKED_SESSION_KEY = 'lecrin_pin_unlocked_session_v1';
+const PIN_UNLOCKED_ROLE_KEY = 'lecrin_pin_unlocked_role_v1';
 const PIN_SALT = 'lecrin-abidjan-pin-salt-v1:';
-const DEFAULT_PIN = '00223';
+
+const DEFAULT_ROLE_PINS: Record<PinRole, string> = {
+  super_admin: '00223',
+  reception: '11223',
+  menage: '22334',
+};
 
 /**
  * Fallback deterministic non-crypto hash strictly for environments
@@ -37,44 +72,130 @@ export function isValidPinFormat(pin: string): boolean {
   return /^[0-9]{4,8}$/.test(pin.trim());
 }
 
-export async function getStoredPinHash(): Promise<string> {
+async function getStoredRolePinHashes(): Promise<Record<PinRole, string>> {
+  let parsed: Partial<Record<PinRole, string>> = {};
   try {
-    const existing = localStorage.getItem(PIN_HASH_KEY);
-    if (existing) return existing;
-    const defaultHash = await hashPin(DEFAULT_PIN);
-    localStorage.setItem(PIN_HASH_KEY, defaultHash);
-    return defaultHash;
+    const raw = localStorage.getItem(ROLE_PINS_KEY);
+    if (raw) parsed = JSON.parse(raw) as Partial<Record<PinRole, string>>;
   } catch {
-    return hashPin(DEFAULT_PIN);
+    parsed = {};
   }
+
+  let dirty = false;
+  // Seamless migration from single-PIN v1 into Direction (super_admin)
+  if (!parsed.super_admin) {
+    try {
+      const legacy = localStorage.getItem(LEGACY_PIN_HASH_KEY);
+      if (legacy) {
+        parsed.super_admin = legacy;
+        dirty = true;
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  const resolved = {} as Record<PinRole, string>;
+  for (const role of PIN_ROLE_ORDER) {
+    if (parsed[role]) {
+      resolved[role] = parsed[role] as string;
+    } else {
+      resolved[role] = await hashPin(DEFAULT_ROLE_PINS[role]);
+      dirty = true;
+    }
+  }
+
+  if (dirty) {
+    try {
+      localStorage.setItem(ROLE_PINS_KEY, JSON.stringify(resolved));
+    } catch {
+      // Ignore quota restrictions
+    }
+  }
+
+  return resolved;
+}
+
+export async function getStoredPinHash(): Promise<string> {
+  const hashes = await getStoredRolePinHashes();
+  return hashes.super_admin;
+}
+
+export async function verifyPinWithRole(pin: string): Promise<PinRole | null> {
+  const trimmed = pin.trim();
+  if (!trimmed) return null;
+  const [candidate, stored] = await Promise.all([hashPin(trimmed), getStoredRolePinHashes()]);
+  for (const role of PIN_ROLE_ORDER) {
+    if (candidate === stored[role]) return role;
+  }
+  return null;
 }
 
 export async function verifyPin(pin: string): Promise<boolean> {
-  const trimmed = pin.trim();
-  if (!trimmed) return false;
-  const [candidate, stored] = await Promise.all([hashPin(trimmed), getStoredPinHash()]);
-  return candidate === stored;
+  return (await verifyPinWithRole(pin)) !== null;
+}
+
+/**
+ * Allows changing a role's PIN using either the Direction (super_admin) PIN
+ * or the target role's own current PIN. Prevents duplicate PINs across roles.
+ */
+export async function changeRolePin(
+  role: PinRole,
+  authorizingPin: string,
+  newPin: string
+): Promise<{ ok: boolean; error?: string }> {
+  const cleanAuth = authorizingPin.trim();
+  const cleanNext = newPin.trim();
+  if (!cleanAuth) {
+    return { ok: false, error: 'Saisissez le code PIN actuel ou celui de la Direction.' };
+  }
+  if (!isValidPinFormat(cleanNext)) {
+    return { ok: false, error: 'Le nouveau code PIN doit contenir entre 4 et 8 chiffres.' };
+  }
+
+  const [authHash, nextHash, stored] = await Promise.all([
+    hashPin(cleanAuth),
+    hashPin(cleanNext),
+    getStoredRolePinHashes(),
+  ]);
+
+  const authorized = authHash === stored.super_admin || authHash === stored[role];
+  if (!authorized) {
+    return {
+      ok: false,
+      error: `Code d’autorisation incorrect (saisissez le PIN ${PIN_ROLE_META[role].label} actuel ou le PIN Direction).`,
+    };
+  }
+
+  for (const otherRole of PIN_ROLE_ORDER) {
+    if (otherRole !== role && stored[otherRole] === nextHash) {
+      return {
+        ok: false,
+        error: `Ce code est déjà attribué au rôle ${PIN_ROLE_META[otherRole].label}. Choisissez un code distinct.`,
+      };
+    }
+  }
+
+  const updated: Record<PinRole, string> = {
+    ...stored,
+    [role]: nextHash,
+  };
+  try {
+    localStorage.setItem(ROLE_PINS_KEY, JSON.stringify(updated));
+    if (role === 'super_admin') {
+      localStorage.setItem(LEGACY_PIN_HASH_KEY, nextHash);
+    }
+  } catch {
+    return { ok: false, error: 'Impossible d’enregistrer ce code PIN sur cet appareil.' };
+  }
+  return { ok: true };
 }
 
 export async function changePin(
   currentPin: string,
   newPin: string
 ): Promise<{ ok: boolean; error?: string }> {
-  const validCurrent = await verifyPin(currentPin);
-  if (!validCurrent) {
-    return { ok: false, error: 'Le code PIN actuel est incorrect.' };
-  }
-  const cleanNext = newPin.trim();
-  if (!isValidPinFormat(cleanNext)) {
-    return { ok: false, error: 'Le nouveau code PIN doit contenir entre 4 et 8 chiffres.' };
-  }
-  const nextHash = await hashPin(cleanNext);
-  try {
-    localStorage.setItem(PIN_HASH_KEY, nextHash);
-  } catch {
-    return { ok: false, error: 'Impossible d’enregistrer le code PIN sur cet appareil.' };
-  }
-  return { ok: true };
+  return changeRolePin('super_admin', currentPin, newPin);
 }
 
 export function isPinLockEnabled(): boolean {
@@ -94,22 +215,35 @@ export function setPinLockEnabled(enabled: boolean): void {
   }
 }
 
-export function getSessionPinUnlocked(): boolean {
+export function getSessionPinRole(): PinRole | null {
   try {
-    return sessionStorage.getItem(PIN_UNLOCKED_SESSION_KEY) === 'true';
+    const raw = sessionStorage.getItem(PIN_UNLOCKED_ROLE_KEY);
+    if (raw === 'super_admin' || raw === 'reception' || raw === 'menage') return raw;
+    if (sessionStorage.getItem(PIN_UNLOCKED_SESSION_KEY) === 'true') return 'super_admin';
+    return null;
   } catch {
-    return false;
+    return null;
   }
 }
 
-export function setSessionPinUnlocked(unlocked: boolean): void {
+export function setSessionPinRole(role: PinRole | null): void {
   try {
-    if (unlocked) {
+    if (role) {
+      sessionStorage.setItem(PIN_UNLOCKED_ROLE_KEY, role);
       sessionStorage.setItem(PIN_UNLOCKED_SESSION_KEY, 'true');
     } else {
+      sessionStorage.removeItem(PIN_UNLOCKED_ROLE_KEY);
       sessionStorage.removeItem(PIN_UNLOCKED_SESSION_KEY);
     }
   } catch {
     // Ignore storage restrictions
   }
+}
+
+export function getSessionPinUnlocked(): boolean {
+  return getSessionPinRole() !== null;
+}
+
+export function setSessionPinUnlocked(unlocked: boolean): void {
+  setSessionPinRole(unlocked ? getSessionPinRole() || 'super_admin' : null);
 }

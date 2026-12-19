@@ -1,0 +1,1214 @@
+import React, { useRef, useState } from 'react';
+import {
+  Bell,
+  Cloud,
+  CloudOff,
+  Download,
+  Lock,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+  Upload,
+  Users,
+  Volume2,
+} from 'lucide-react';
+import {
+  ALARM_SOUNDS,
+  playTimeUpAlarm,
+  stopContinuousAlarm,
+  unlockAudio,
+} from '../../lib/alarmSound';
+import { CustomGalleryImage, createCustomImageEntry } from '../../lib/customGallery';
+import { formatDateTime, formatFCFA, safeId } from '../../lib/format';
+import { changePin, hashPin, isValidPinFormat } from '../../lib/pinAuth';
+import { BRAND_IMAGES } from '../../lib/seedData';
+import {
+  PaymentMethodSimple,
+  SimpleRoom,
+  SimpleSettings,
+  StaffMember,
+  StaffRole,
+  formatSequentialReceiptNumber,
+} from '../../lib/simpleStore';
+
+function SwitchToggle({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${
+        checked ? 'bg-[#2563EB]' : 'bg-[#D1D5DB]'
+      }`}
+    >
+      <span
+        className={`block w-4 h-4 rounded-full bg-white shadow-xs transition-transform ${
+          checked ? 'translate-x-6' : 'translate-x-1'
+        }`}
+      />
+    </button>
+  );
+}
+
+export function SimpleSettingsView({
+  settings,
+  rooms,
+  staff,
+  isManager,
+  cloudUserEmail,
+  cloudSyncing,
+  resolveUrl,
+  onUpdateSettings,
+  onOpenNewRoom,
+  onOpenEditRoom,
+  onUpdateRoomPrices,
+  onDeleteRoom,
+  onAddStaff,
+  onDeleteStaff,
+  onAddCustomImage,
+  onLockNow,
+  onCloudSignIn,
+  onCloudSignOut,
+  onCloudPush,
+  onCloudPull,
+  onExportBackup,
+  onImportBackup,
+  onResetDemo,
+  onNotify,
+}: {
+  settings: SimpleSettings;
+  rooms: SimpleRoom[];
+  staff: StaffMember[];
+  isManager: boolean;
+  cloudUserEmail: string | null;
+  cloudSyncing: boolean;
+  resolveUrl: (url?: string) => string | undefined;
+  onUpdateSettings: (patch: Partial<SimpleSettings>) => void;
+  onOpenNewRoom: () => void;
+  onOpenEditRoom: (room: SimpleRoom) => void;
+  onUpdateRoomPrices: (
+    roomId: string,
+    patch: Partial<Pick<SimpleRoom, 'rate1h' | 'rate2h' | 'rate3h' | 'rate6h' | 'rateNight'>>
+  ) => void;
+  onDeleteRoom: (roomId: string) => void;
+  onAddStaff: (member: StaffMember) => void;
+  onDeleteStaff: (id: string) => void;
+  onAddCustomImage: (img: CustomGalleryImage) => void;
+  onLockNow: () => void;
+  onCloudSignIn: () => void;
+  onCloudSignOut: () => void;
+  onCloudPush: () => void;
+  onCloudPull: () => void;
+  onExportBackup: () => void;
+  onImportBackup: (rawJson: string) => boolean;
+  onResetDemo: () => void;
+  onNotify: (msg: string, tone?: 'ok' | 'err' | 'warn') => void;
+}) {
+  const [curPin, setCurPin] = useState('');
+  const [newPin, setNewPin] = useState('');
+  const [pinMsg, setPinMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [confirmResetDemo, setConfirmResetDemo] = useState(false);
+  const [confirmDeleteRoomId, setConfirmDeleteRoomId] = useState<string | null>(null);
+
+  // Staff member form
+  const [staffName, setStaffName] = useState('');
+  const [staffRole, setStaffRole] = useState<StaffRole>('reception');
+  const [staffPin, setStaffPin] = useState('');
+  const [staffErr, setStaffErr] = useState<string | null>(null);
+
+  const logoFileRef = useRef<HTMLInputElement | null>(null);
+  const backupFileRef = useRef<HTMLInputElement | null>(null);
+
+  const handlePinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPinMsg(null);
+    if (!isValidPinFormat(newPin)) {
+      setPinMsg({ type: 'err', text: 'Le nouveau PIN doit contenir 4 à 8 chiffres.' });
+      return;
+    }
+    const res = await changePin(curPin, newPin);
+    if (!res.ok) {
+      setPinMsg({ type: 'err', text: res.error || 'Code actuel incorrect.' });
+      return;
+    }
+    setPinMsg({ type: 'ok', text: 'Code PIN Gérant modifié avec succès.' });
+    setCurPin('');
+    setNewPin('');
+    onNotify('Code PIN mis à jour.');
+  };
+
+  const handleAddStaffSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setStaffErr(null);
+    if (!staffName.trim()) return;
+    if (!isValidPinFormat(staffPin)) {
+      setStaffErr('Le code PIN doit contenir 4 à 8 chiffres.');
+      return;
+    }
+    const pinHash = await hashPin(staffPin);
+    if (staff.some((m) => m.active && m.pinHash === pinHash)) {
+      setStaffErr('Ce code PIN est déjà utilisé par un autre membre.');
+      return;
+    }
+    onAddStaff({
+      id: safeId('stf'),
+      name: staffName.trim(),
+      role: staffRole,
+      pinHash,
+      active: true,
+    });
+    setStaffName('');
+    setStaffPin('');
+    onNotify(`Compte ${staffRole === 'gerant' ? 'Gérant' : 'Réception'} ajouté.`);
+  };
+
+  const handleRequestNotifications = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      onNotify('Notifications navigateur non prises en charge.', 'err');
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    if (perm === 'granted') {
+      onUpdateSettings({ browserPushEnabled: true });
+      onNotify('Notifications activées sur cet appareil.');
+    } else {
+      onNotify('Autorisation refusée par le navigateur.', 'err');
+    }
+  };
+
+  if (!isManager) {
+    return (
+      <div className="max-w-lg bg-white border border-[#E5E7EB] rounded-2xl p-8 space-y-4">
+        <h1 className="font-display text-2xl font-semibold text-[#111827]">
+          Accès réservé au Gérant
+        </h1>
+        <p className="text-sm text-[#6B7280]">
+          Votre session est actuellement ouverte en mode <strong>Réception</strong>. La modification des prix, des chambres, de l’équipe et de la sauvegarde est réservée au Gérant.
+        </p>
+        <button
+          type="button"
+          onClick={onLockNow}
+          className="h-10 px-4 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center gap-2"
+        >
+          <Lock className="w-3.5 h-3.5" />
+          <span>Changer d’utilisateur / Saisir PIN Gérant</span>
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-8 max-w-4xl">
+      <div>
+        <h1 className="font-display text-3xl sm:text-4xl font-semibold text-[#111827] tracking-tight">
+          Réglages
+        </h1>
+        <p className="text-sm text-[#6B7280] mt-1">
+          Chambres, synchronisation en ligne, équipe, reçus, alarmes et sauvegardes.
+        </p>
+      </div>
+
+      {/* Real-time Cloud Sync */}
+      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="font-display text-xl font-semibold text-[#111827] inline-flex items-center gap-2">
+              {cloudUserEmail ? (
+                <Cloud className="w-5 h-5 text-[#2563EB]" />
+              ) : (
+                <CloudOff className="w-5 h-5 text-[#6B7280]" />
+              )}
+              <span>Synchronisation en ligne & page client réelle</span>
+            </h2>
+            <p className="text-xs text-[#6B7280] mt-0.5">
+              {cloudUserEmail
+                ? `Connecté : ${cloudUserEmail}${settings.cloudLastSyncAt ? ` · Dernière synchro ${formatDateTime(settings.cloudLastSyncAt)}` : ''}`
+                : 'Connectez votre compte Google pour synchroniser plusieurs appareils et publier vos vraies chambres sur le lien public.'}
+            </p>
+          </div>
+          {cloudUserEmail ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={cloudSyncing}
+                onClick={onCloudPush}
+                className="h-9 px-3.5 rounded-xl bg-[#2563EB] text-white text-xs font-semibold hover:bg-[#1D4ED8] inline-flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${cloudSyncing ? 'animate-spin' : ''}`} />
+                <span>Publier / Envoyer</span>
+              </button>
+              <button
+                type="button"
+                disabled={cloudSyncing}
+                onClick={onCloudPull}
+                className="h-9 px-3 rounded-xl border border-[#E5E7EB] bg-white text-xs font-semibold text-[#111827] hover:bg-[#F6F7F9] disabled:opacity-50"
+              >
+                Récupérer
+              </button>
+              <button
+                type="button"
+                onClick={onCloudSignOut}
+                className="h-9 px-3 rounded-xl text-xs font-medium text-[#DC2626] hover:bg-[#FEF2F2]"
+              >
+                Déconnecter
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={cloudSyncing}
+              onClick={onCloudSignIn}
+              className="h-9 px-4 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+            >
+              <Cloud className="w-3.5 h-3.5" />
+              <span>Connecter avec Google</span>
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* Rooms management */}
+      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-4">
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <h2 className="font-display text-xl font-semibold text-[#111827]">
+              Chambres ({rooms.length})
+            </h2>
+            <p className="text-xs text-[#6B7280] mt-0.5">
+              Ajoutez, modifiez, passez en Hors service ou supprimez vos chambres et tarifs.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenNewRoom}
+            className="h-10 px-4 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Ajouter</span>
+          </button>
+        </div>
+
+        {rooms.length === 0 ? (
+          <div className="py-8 text-center border border-dashed border-[#CBD5E1] rounded-xl">
+            <p className="text-sm text-[#6B7280]">Aucune chambre pour l’instant.</p>
+            <button
+              type="button"
+              onClick={onOpenNewRoom}
+              className="mt-3 h-9 px-4 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-xs font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE]"
+            >
+              Ajouter ma première chambre
+            </button>
+          </div>
+        ) : (
+          <div className="divide-y divide-[#F1F5F9]">
+            {rooms.map((r) => (
+              <div key={r.id} className="py-3.5 space-y-2.5">
+                <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-12 h-9 rounded-lg overflow-hidden bg-[#EFF1F5] shrink-0">
+                      <img
+                        src={resolveUrl(r.imageUrl) || BRAND_IMAGES.chambreAmbre}
+                        alt={r.name}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[#111827] truncate">
+                        Ch. {r.number} — {r.name}
+                      </p>
+                      <p className="text-[11px] text-[#6B7280] tabular-nums">
+                        {r.category} · {r.status === 'maintenance' ? 'Hors service' : formatFCFA(r.rate1h) + ' / h'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0 ml-auto">
+                    {confirmDeleteRoomId === r.id ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDeleteRoom(r.id);
+                            setConfirmDeleteRoomId(null);
+                          }}
+                          className="h-8 px-3 rounded-lg bg-[#DC2626] text-white text-xs font-semibold hover:bg-[#B91C1C]"
+                        >
+                          Confirmer
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteRoomId(null)}
+                          className="h-8 px-2.5 rounded-lg border border-[#E5E7EB] text-xs font-medium text-[#6B7280]"
+                        >
+                          Annuler
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onOpenEditRoom(r)}
+                          className="h-8 px-3 rounded-lg border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:bg-[#F6F7F9]"
+                        >
+                          Modifier
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteRoomId(r.id)}
+                          aria-label={`Supprimer Chambre ${r.number}`}
+                          title="Supprimer la chambre"
+                          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#6B7280] hover:text-[#DC2626] hover:bg-[#FEF2F2]"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                  {([
+                    { key: 'rate1h', label: '1 h (FCFA)' },
+                    { key: 'rate2h', label: '2 h' },
+                    { key: 'rate3h', label: '3 h' },
+                    { key: 'rate6h', label: '6 h' },
+                    { key: 'rateNight', label: 'Nuitée' },
+                  ] as const).map((field) => (
+                    <label key={field.key} className="block">
+                      <span
+                        className={`block text-[10px] font-medium mb-0.5 ${
+                          field.key === 'rate1h' ? 'text-[#1D4ED8] font-semibold' : 'text-[#6B7280]'
+                        }`}
+                      >
+                        {field.label}
+                      </span>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        value={r[field.key]}
+                        onChange={(e) =>
+                          onUpdateRoomPrices(r.id, {
+                            [field.key]: Math.max(0, Number(e.target.value) || 0),
+                          })
+                        }
+                        className={`w-full h-8 px-2 rounded-lg border text-xs font-mono tabular-nums focus:bg-white focus:border-[#2563EB] ${
+                          field.key === 'rate1h'
+                            ? 'bg-[#EFF6FF] border-[#BFDBFE] font-semibold text-[#111827]'
+                            : 'bg-[#F6F7F9] border-[#E5E7EB] text-[#111827]'
+                        }`}
+                      />
+                    </label>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Quick preferences */}
+      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-4">
+        <h2 className="font-display text-xl font-semibold text-[#111827]">
+          Préférences rapides au comptoir
+        </h2>
+        <div className="grid sm:grid-cols-2 gap-4">
+          <label className="block">
+            <span className="block text-xs font-medium text-[#374151] mb-1">
+              Paiement par défaut (démarrage 1 h / 2 h / 3 h)
+            </span>
+            <select
+              value={settings.defaultPaymentMethod}
+              onChange={(e) =>
+                onUpdateSettings({ defaultPaymentMethod: e.target.value as PaymentMethodSimple })
+              }
+              className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm"
+            >
+              <option value="Espèces">Espèces</option>
+              <option value="Mobile Money">Mobile Money</option>
+              <option value="Carte">Carte</option>
+            </select>
+          </label>
+          <label className="block">
+            <span className="block text-xs font-medium text-[#374151] mb-1">
+              Prochain n° de reçu séquentiel ({formatSequentialReceiptNumber(settings.nextReceiptSeq)})
+            </span>
+            <input
+              type="number"
+              min={1}
+              value={settings.nextReceiptSeq}
+              onChange={(e) =>
+                onUpdateSettings({ nextReceiptSeq: Math.max(1, Math.floor(Number(e.target.value) || 1)) })
+              }
+              className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono tabular-nums"
+            />
+          </label>
+        </div>
+
+        <div className="flex items-center justify-between gap-4 pt-2 border-t border-[#F1F5F9]">
+          <div>
+            <p className="text-sm font-medium text-[#111827]">Ouvrir le reçu après un clic rapide (1h/2h/3h)</p>
+            <p className="text-xs text-[#6B7280]">Pratique si vous imprimez le ticket pour chaque client.</p>
+          </div>
+          <SwitchToggle
+            checked={settings.autoOpenReceiptOnQuickStart}
+            onChange={(v) => onUpdateSettings({ autoOpenReceiptOnQuickStart: v })}
+            label="Ouvrir le reçu au démarrage rapide"
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-4 pt-2 border-t border-[#F1F5F9]">
+          <div>
+            <p className="text-sm font-medium text-[#111827]">Garder l’écran allumé (Wake Lock)</p>
+            <p className="text-xs text-[#6B7280]">Empêche la tablette/téléphone de se mettre en veille et couper l’alarme.</p>
+          </div>
+          <SwitchToggle
+            checked={settings.wakeLockEnabled}
+            onChange={(v) => onUpdateSettings({ wakeLockEnabled: v })}
+            label="Garder l'écran allumé"
+          />
+        </div>
+      </section>
+
+      {/* Dynamic pricing & loyalty rules */}
+      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-4">
+        <div>
+          <h2 className="font-display text-xl font-semibold text-[#111827]">
+            Tarifs automatiques & fidélité
+          </h2>
+          <p className="text-xs text-[#6B7280] mt-0.5">
+            Ajustez automatiquement les prix selon le week-end, la nuit ou les clients habitués lors d’une nouvelle entrée.
+          </p>
+        </div>
+
+        {/* Weekend surcharge */}
+        <div className="space-y-2.5 pt-2 border-t border-[#F1F5F9]">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium text-[#111827]">Majoration week-end (ven. 18h – dim.)</p>
+              <p className="text-xs text-[#6B7280]">S’applique automatiquement sur les chambres du week-end.</p>
+            </div>
+            <SwitchToggle
+              checked={settings.pricingRules.weekendEnabled}
+              onChange={(v) =>
+                onUpdateSettings({
+                  pricingRules: { ...settings.pricingRules, weekendEnabled: v },
+                })
+              }
+              label="Activer la majoration week-end"
+            />
+          </div>
+          {settings.pricingRules.weekendEnabled && (
+            <label className="inline-flex items-center gap-2 text-xs text-[#374151]">
+              <span>Majoration (%) :</span>
+              <input
+                type="number"
+                min={0}
+                max={200}
+                value={settings.pricingRules.weekendPercent}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    pricingRules: {
+                      ...settings.pricingRules,
+                      weekendPercent: Math.max(0, Math.min(200, Number(e.target.value) || 0)),
+                    },
+                  })
+                }
+                className="w-20 h-9 px-2.5 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] font-mono tabular-nums"
+              />
+            </label>
+          )}
+        </div>
+
+        {/* Night surcharge */}
+        <div className="space-y-2.5 pt-2 border-t border-[#F1F5F9]">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium text-[#111827]">Majoration horaire de nuit</p>
+              <p className="text-xs text-[#6B7280]">Appliquée pendant la tranche nocturne définie ci-dessous.</p>
+            </div>
+            <SwitchToggle
+              checked={settings.pricingRules.nightEnabled}
+              onChange={(v) =>
+                onUpdateSettings({
+                  pricingRules: { ...settings.pricingRules, nightEnabled: v },
+                })
+              }
+              label="Activer la majoration de nuit"
+            />
+          </div>
+          {settings.pricingRules.nightEnabled && (
+            <div className="flex flex-wrap items-center gap-3 text-xs text-[#374151]">
+              <label className="inline-flex items-center gap-1.5">
+                <span>De (h)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={23}
+                  value={settings.pricingRules.nightStartHour}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      pricingRules: {
+                        ...settings.pricingRules,
+                        nightStartHour: Math.max(0, Math.min(23, Math.floor(Number(e.target.value) || 0))),
+                      },
+                    })
+                  }
+                  className="w-16 h-9 px-2 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] font-mono tabular-nums"
+                />
+              </label>
+              <label className="inline-flex items-center gap-1.5">
+                <span>à (h)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={23}
+                  value={settings.pricingRules.nightEndHour}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      pricingRules: {
+                        ...settings.pricingRules,
+                        nightEndHour: Math.max(0, Math.min(23, Math.floor(Number(e.target.value) || 0))),
+                      },
+                    })
+                  }
+                  className="w-16 h-9 px-2 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] font-mono tabular-nums"
+                />
+              </label>
+              <label className="inline-flex items-center gap-1.5">
+                <span>Majoration (%)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={200}
+                  value={settings.pricingRules.nightPercent}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      pricingRules: {
+                        ...settings.pricingRules,
+                        nightPercent: Math.max(0, Math.min(200, Number(e.target.value) || 0)),
+                      },
+                    })
+                  }
+                  className="w-20 h-9 px-2 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] font-mono tabular-nums"
+                />
+              </label>
+            </div>
+          )}
+        </div>
+
+        {/* Loyalty discount */}
+        <div className="space-y-2.5 pt-2 border-t border-[#F1F5F9]">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium text-[#111827]">Réduction fidélité habitués & VIP</p>
+              <p className="text-xs text-[#6B7280]">Déclenchée automatiquement quand le numéro de téléphone est reconnu.</p>
+            </div>
+            <SwitchToggle
+              checked={settings.pricingRules.loyaltyEnabled}
+              onChange={(v) =>
+                onUpdateSettings({
+                  pricingRules: { ...settings.pricingRules, loyaltyEnabled: v },
+                })
+              }
+              label="Activer la réduction fidélité"
+            />
+          </div>
+          {settings.pricingRules.loyaltyEnabled && (
+            <div className="flex flex-wrap items-center gap-3 text-xs text-[#374151]">
+              <label className="inline-flex items-center gap-1.5">
+                <span>À partir de</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={settings.pricingRules.loyaltyMinVisits}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      pricingRules: {
+                        ...settings.pricingRules,
+                        loyaltyMinVisits: Math.max(1, Math.min(100, Math.floor(Number(e.target.value) || 1))),
+                      },
+                    })
+                  }
+                  className="w-16 h-9 px-2 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] font-mono tabular-nums"
+                />
+                <span>passages</span>
+              </label>
+              <label className="inline-flex items-center gap-1.5">
+                <span>Réduction (%)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={80}
+                  value={settings.pricingRules.loyaltyPercent}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      pricingRules: {
+                        ...settings.pricingRules,
+                        loyaltyPercent: Math.max(0, Math.min(80, Number(e.target.value) || 0)),
+                      },
+                    })
+                  }
+                  className="w-20 h-9 px-2 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] font-mono tabular-nums"
+                />
+              </label>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Housekeeping staff & timer defaults */}
+      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-4">
+        <div>
+          <h2 className="font-display text-xl font-semibold text-[#111827]">
+            Ménage & équipe d’entretien
+          </h2>
+          <p className="text-xs text-[#6B7280] mt-0.5">
+            Définissez les prénoms affichés pour assigner rapidement le nettoyage entre deux clients et le délai cible.
+          </p>
+        </div>
+        <div className="grid sm:grid-cols-3 gap-3">
+          <label className="sm:col-span-2 block">
+            <span className="block text-xs font-medium text-[#374151] mb-1">
+              Femmes de ménage (séparées par des virgules)
+            </span>
+            <input
+              type="text"
+              value={(settings.cleaningStaffNames || []).join(', ')}
+              onChange={(e) =>
+                onUpdateSettings({
+                  cleaningStaffNames: e.target.value
+                    .split(',')
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                })
+              }
+              placeholder="Ex. Fatou, Mariam, Awa"
+              className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm"
+            />
+          </label>
+          <label className="block">
+            <span className="block text-xs font-medium text-[#374151] mb-1">
+              Durée cible (min)
+            </span>
+            <input
+              type="number"
+              min={5}
+              max={180}
+              value={settings.defaultCleaningMinutes}
+              onChange={(e) =>
+                onUpdateSettings({
+                  defaultCleaningMinutes: Math.max(
+                    5,
+                    Math.min(180, Math.floor(Number(e.target.value) || 20))
+                  ),
+                })
+              }
+              className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono tabular-nums"
+            />
+          </label>
+        </div>
+      </section>
+
+      {/* Multi-staff team & PINs */}
+      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-4">
+        <div>
+          <h2 className="font-display text-xl font-semibold text-[#111827] inline-flex items-center gap-2">
+            <Users className="w-5 h-5 text-[#2563EB]" />
+            <span>Équipe & accès par PIN</span>
+          </h2>
+          <p className="text-xs text-[#6B7280] mt-0.5">
+            Créez un PIN par réceptionniste : il ne pourra ni modifier les prix ni supprimer l’historique, et son nom apparaîtra sur les reçus.
+          </p>
+        </div>
+
+        <form onSubmit={handleAddStaffSubmit} className="grid sm:grid-cols-12 gap-2.5 items-end">
+          <label className="sm:col-span-4 block">
+            <span className="block text-[11px] font-medium text-[#374151] mb-1">Nom / Prénom</span>
+            <input
+              value={staffName}
+              onChange={(e) => setStaffName(e.target.value)}
+              required
+              placeholder="Ex. Awa (jour)"
+              className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm"
+            />
+          </label>
+          <label className="sm:col-span-3 block">
+            <span className="block text-[11px] font-medium text-[#374151] mb-1">Rôle</span>
+            <select
+              value={staffRole}
+              onChange={(e) => setStaffRole(e.target.value as StaffRole)}
+              className="w-full h-10 px-2.5 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-xs"
+            >
+              <option value="reception">Réceptionniste</option>
+              <option value="gerant">Gérant (complet)</option>
+            </select>
+          </label>
+          <label className="sm:col-span-3 block">
+            <span className="block text-[11px] font-medium text-[#374151] mb-1">PIN (4-8 chiffres)</span>
+            <input
+              type="password"
+              inputMode="numeric"
+              value={staffPin}
+              onChange={(e) => setStaffPin(e.target.value.replace(/\D/g, ''))}
+              required
+              placeholder="Ex. 4567"
+              className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono tracking-widest"
+            />
+          </label>
+          <button
+            type="submit"
+            className="sm:col-span-2 h-10 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937]"
+          >
+            Ajouter
+          </button>
+        </form>
+        {staffErr && <p className="text-xs text-[#DC2626]">{staffErr}</p>}
+
+        {staff.length > 0 && (
+          <div className="divide-y divide-[#F1F5F9] border-t border-[#F1F5F9]">
+            {staff.map((m) => (
+              <div key={m.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                <div>
+                  <span className="font-semibold text-[#111827]">{m.name}</span>
+                  <span className="ml-2 text-[#6B7280]">
+                    {m.role === 'gerant' ? 'Gérant (accès complet)' : 'Réceptionniste'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onDeleteStaff(m.id)}
+                  className="text-[#DC2626] hover:underline font-medium"
+                >
+                  Retirer
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Alert & sound settings */}
+      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#F1F5F9]">
+          <div>
+            <h2 className="font-display text-xl font-semibold text-[#111827]">
+              Alarme de fin de temps
+            </h2>
+            <p className="text-xs text-[#6B7280] mt-0.5">
+              Choisissez votre sonnerie, le volume et le mode réveil continu.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => {
+                unlockAudio();
+                playTimeUpAlarm(settings.alarmSound, settings.alarmVolume);
+                onNotify('Sonnerie testée.');
+              }}
+              className="h-9 px-3.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-xs font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE] inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Volume2 className="w-3.5 h-3.5" />
+              <span>Tester</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                stopContinuousAlarm();
+                onNotify('Sonnerie arrêtée.');
+              }}
+              className="h-9 px-3 rounded-xl bg-white border border-[#E5E7EB] text-xs font-medium text-[#4B5563] hover:bg-[#F6F7F9] whitespace-nowrap"
+            >
+              Stop
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-xs font-medium text-[#374151]">Sonnerie</p>
+          <div className="grid sm:grid-cols-3 gap-2.5">
+            {ALARM_SOUNDS.map((sound) => {
+              const active = settings.alarmSound === sound.id;
+              return (
+                <button
+                  key={sound.id}
+                  type="button"
+                  onClick={() => {
+                    unlockAudio();
+                    onUpdateSettings({ alarmSound: sound.id });
+                    playTimeUpAlarm(sound.id, settings.alarmVolume);
+                  }}
+                  className={`text-left p-3 rounded-xl border transition-all ${
+                    active
+                      ? 'bg-[#EFF6FF] border-[#2563EB] ring-1 ring-[#2563EB]/20'
+                      : 'bg-[#F9FAFB] border-[#E5E7EB] hover:border-[#CBD5E1]'
+                  }`}
+                >
+                  <p className={`text-sm font-semibold ${active ? 'text-[#1D4ED8]' : 'text-[#111827]'}`}>
+                    {sound.label}
+                  </p>
+                  <p className="text-[11px] text-[#6B7280] mt-0.5 leading-snug">{sound.description}</p>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-4 pt-3 border-t border-[#F1F5F9]">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-[#111827]">Volume</p>
+            <p className="text-xs text-[#6B7280]">Ajustez la puissance de la sonnerie.</p>
+          </div>
+          <div className="flex items-center gap-3 w-40 sm:w-52 shrink-0">
+            <input
+              type="range"
+              min={20}
+              max={100}
+              step={5}
+              value={settings.alarmVolume}
+              onChange={(e) => onUpdateSettings({ alarmVolume: Number(e.target.value) })}
+              className="w-full accent-[#2563EB]"
+              aria-label="Volume de l'alarme"
+            />
+            <span className="font-mono text-xs font-semibold text-[#111827] w-9 text-right tabular-nums">
+              {settings.alarmVolume}%
+            </span>
+          </div>
+        </div>
+
+        <div className="space-y-4 pt-3 border-t border-[#F1F5F9]">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium text-[#111827]">Alerte sonore</p>
+              <p className="text-xs text-[#6B7280]">Active la sonnerie dès que le chrono arrive à zéro.</p>
+            </div>
+            <SwitchToggle
+              checked={settings.soundEnabled}
+              onChange={(v) => {
+                if (!v) stopContinuousAlarm();
+                onUpdateSettings({ soundEnabled: v });
+              }}
+              label="Activer l'alerte sonore"
+            />
+          </div>
+          <div className="flex items-center justify-between gap-4 pt-3 border-t border-[#F1F5F9]">
+            <div>
+              <p className="text-sm font-medium text-[#111827]">Sonnerie continue jusqu’à fermeture</p>
+              <p className="text-xs text-[#6B7280]">Sonne en boucle comme un réveil tant que vous n’agissez pas.</p>
+            </div>
+            <SwitchToggle
+              checked={settings.continuousAlarm}
+              onChange={(v) => {
+                if (!v) stopContinuousAlarm();
+                onUpdateSettings({ continuousAlarm: v });
+              }}
+              label="Sonnerie continue"
+            />
+          </div>
+          <div className="flex items-center justify-between gap-4 pt-3 border-t border-[#F1F5F9]">
+            <div>
+              <p className="text-sm font-medium text-[#111827]">Pré-alerte 5 minutes avant</p>
+              <p className="text-xs text-[#6B7280]">Un bip discret 5 min avant la fin du séjour.</p>
+            </div>
+            <SwitchToggle
+              checked={settings.warn5MinBefore}
+              onChange={(v) => onUpdateSettings({ warn5MinBefore: v })}
+              label="Activer la pré-alerte 5 minutes avant"
+            />
+          </div>
+          <div className="flex items-center justify-between gap-4 pt-3 border-t border-[#F1F5F9]">
+            <div>
+              <p className="text-sm font-medium text-[#111827]">Notifications du navigateur</p>
+              <p className="text-xs text-[#6B7280]">Utile si l’onglet est en arrière-plan.</p>
+            </div>
+            <button
+              type="button"
+              onClick={handleRequestNotifications}
+              className="h-9 px-3.5 rounded-lg border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:bg-[#F6F7F9] inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Bell className="w-3.5 h-3.5" />
+              <span>Autoriser</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Establishment & default PIN */}
+      <section className="grid md:grid-cols-2 gap-6">
+        <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 space-y-4">
+          <h2 className="font-display text-xl font-semibold text-[#111827]">Établissement</h2>
+          <div>
+            <label className="block text-xs font-medium text-[#374151] mb-1">Nom</label>
+            <input
+              type="text"
+              value={settings.hotelName}
+              onChange={(e) => onUpdateSettings({ hotelName: e.target.value })}
+              maxLength={40}
+              className="w-full h-10 px-3.5 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#374151] mb-1">
+              Téléphone / WhatsApp
+            </label>
+            <input
+              type="tel"
+              value={settings.hotelPhone}
+              onChange={(e) => onUpdateSettings({ hotelPhone: e.target.value })}
+              placeholder="Ex. 225 07 00 00 00 00"
+              maxLength={30}
+              className="w-full h-10 px-3.5 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#374151] mb-1">Adresse</label>
+            <input
+              type="text"
+              value={settings.hotelAddress}
+              onChange={(e) => onUpdateSettings({ hotelAddress: e.target.value })}
+              placeholder="Ex. Quartier, Rue…"
+              maxLength={80}
+              className="w-full h-10 px-3.5 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm"
+            />
+          </div>
+          <div className="flex items-center justify-between gap-4 pt-2 border-t border-[#F1F5F9]">
+            <div>
+              <p className="text-sm font-medium text-[#111827]">Demander le code PIN</p>
+              <p className="text-xs text-[#6B7280]">Verrouille l’application au démarrage.</p>
+            </div>
+            <SwitchToggle
+              checked={settings.pinEnabled}
+              onChange={(v) => onUpdateSettings({ pinEnabled: v })}
+              label="Activer le verrouillage par code PIN"
+            />
+          </div>
+          {settings.pinEnabled && (
+            <button
+              type="button"
+              onClick={onLockNow}
+              className="h-10 px-4 rounded-xl border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:bg-[#F6F7F9] inline-flex items-center gap-2"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>Verrouiller maintenant</span>
+            </button>
+          )}
+        </div>
+
+        <form onSubmit={handlePinSubmit} className="bg-white border border-[#E5E7EB] rounded-2xl p-6 space-y-4">
+          <h2 className="font-display text-xl font-semibold text-[#111827]">
+            Modifier le PIN Gérant principal
+          </h2>
+          {pinMsg && (
+            <p
+              className={`text-xs px-3 py-2 rounded-lg border ${
+                pinMsg.type === 'ok'
+                  ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
+                  : 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
+              }`}
+            >
+              {pinMsg.text}
+            </p>
+          )}
+          <div>
+            <label className="block text-xs font-medium text-[#374151] mb-1">Code actuel</label>
+            <input
+              type="password"
+              inputMode="numeric"
+              value={curPin}
+              onChange={(e) => setCurPin(e.target.value.replace(/\D/g, ''))}
+              required
+              placeholder="•••••"
+              className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono tracking-widest"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#374151] mb-1">
+              Nouveau code (4 à 8 chiffres)
+            </label>
+            <input
+              type="password"
+              inputMode="numeric"
+              value={newPin}
+              onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
+              required
+              placeholder="Nouveau PIN"
+              className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono tracking-widest"
+            />
+          </div>
+          <button
+            type="submit"
+            className="w-full h-10 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937]"
+          >
+            Enregistrer le code PIN
+          </button>
+        </form>
+      </section>
+
+      {/* Receipt 80mm customization */}
+      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-4">
+        <h2 className="font-display text-xl font-semibold text-[#111827]">Reçu client (80mm)</h2>
+        <div className="flex flex-wrap items-center gap-4 pt-1">
+          <div className="w-20 h-14 rounded-xl border border-dashed border-[#CBD5E1] bg-[#F9FAFB] flex items-center justify-center overflow-hidden shrink-0">
+            {settings.receiptLogoUrl ? (
+              <img
+                src={resolveUrl(settings.receiptLogoUrl) || settings.receiptLogoUrl}
+                alt="Logo"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-contain p-1"
+              />
+            ) : (
+              <span className="text-[10px] text-[#9CA3AF]">Aucun logo</span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => logoFileRef.current?.click()}
+              className="h-9 px-3.5 rounded-xl border border-[#E5E7EB] bg-white hover:bg-[#F6F7F9] text-xs font-medium text-[#111827] inline-flex items-center gap-1.5"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Charger un logo</span>
+            </button>
+            {settings.receiptLogoUrl && (
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateSettings({ receiptLogoUrl: '' });
+                  onNotify('Logo retiré du reçu.');
+                }}
+                className="h-9 px-3 rounded-xl text-xs font-medium text-[#DC2626] hover:bg-[#FEF2F2]"
+              >
+                Retirer
+              </button>
+            )}
+            <input
+              ref={logoFileRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                if (!f) return;
+                const entry = await createCustomImageEntry(f, undefined, 'Logo');
+                onAddCustomImage(entry);
+                onUpdateSettings({ receiptLogoUrl: entry.ref });
+                onNotify('Logo ajouté au reçu.');
+                e.target.value = '';
+              }}
+            />
+          </div>
+        </div>
+        <div className="grid sm:grid-cols-2 gap-3 pt-2 border-t border-[#F1F5F9]">
+          <input
+            type="text"
+            value={settings.wifiName}
+            onChange={(e) => onUpdateSettings({ wifiName: e.target.value })}
+            placeholder="Nom du réseau Wi-Fi"
+            className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm"
+          />
+          <input
+            type="text"
+            value={settings.wifiPassword}
+            onChange={(e) => onUpdateSettings({ wifiPassword: e.target.value })}
+            placeholder="Mot de passe Wi-Fi"
+            className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono"
+          />
+        </div>
+        <textarea
+          rows={2}
+          value={settings.receiptFooterNote}
+          onChange={(e) => onUpdateSettings({ receiptFooterNote: e.target.value })}
+          placeholder="Message en bas du reçu"
+          className="w-full p-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm resize-none"
+        />
+      </section>
+
+      {/* Local backup & reset demo */}
+      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-4">
+        <h2 className="font-display text-xl font-semibold text-[#111827]">
+          Sauvegarde locale & remise à zéro
+        </h2>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={onExportBackup}
+            className="h-9 px-3.5 rounded-xl border border-[#E5E7EB] bg-white hover:bg-[#F6F7F9] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Exporter sauvegarde (.json)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => backupFileRef.current?.click()}
+            className="h-9 px-3.5 rounded-xl border border-[#E5E7EB] bg-white hover:bg-[#F6F7F9] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>Importer sauvegarde</span>
+          </button>
+          <input
+            ref={backupFileRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              const text = await file.text();
+              const ok = onImportBackup(text);
+              onNotify(
+                ok ? 'Sauvegarde restaurée avec succès.' : 'Fichier de sauvegarde invalide.',
+                ok ? 'ok' : 'err'
+              );
+              e.target.value = '';
+            }}
+          />
+          <div className="ml-auto flex items-center gap-2">
+            {confirmResetDemo ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onResetDemo();
+                    setConfirmResetDemo(false);
+                  }}
+                  className="h-9 px-3.5 rounded-xl bg-[#DC2626] text-white text-xs font-semibold"
+                >
+                  Oui, tout vider
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmResetDemo(false)}
+                  className="h-9 px-3 rounded-xl border border-[#E5E7EB] bg-white text-xs text-[#6B7280]"
+                >
+                  Annuler
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmResetDemo(true)}
+                className="h-9 px-3.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-xs font-semibold text-[#DC2626] inline-flex items-center gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Effacer la démo</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}

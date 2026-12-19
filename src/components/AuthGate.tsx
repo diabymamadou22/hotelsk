@@ -171,11 +171,11 @@ export function AuthGate() {
                     />
                   ))}
                 </div>
-                <p className="text-[11px] text-[#A6A095]">
+                <p className="text-[11px] text-[#A6A095] text-center">
                   {pinError ? (
                     <span className="text-[#C85A53]">{pinError}</span>
                   ) : (
-                    'Modifiable ensuite dans Administration · Sécurité & PIN'
+                    'Accès par rôle : Direction · Réception · Ménage'
                   )}
                 </p>
               </div>

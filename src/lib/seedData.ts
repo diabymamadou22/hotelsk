@@ -8,6 +8,7 @@ import type {
   CashSession,
   Customer,
   Invoice,
+  InvoiceLine,
   Payment,
   Reservation,
   Room,
@@ -470,6 +471,22 @@ export function buildStarterLocalData(actorUid = 'pin-admin', actorName = 'Direc
     };
   });
 
+  const invoiceLines: Record<string, InvoiceLine[]> = {};
+  for (const s of sampleInvoices) {
+    const tax = computeTaxBreakdown(s.amountTTC, 18, 'RNI');
+    invoiceLines[s.id] = [
+      {
+        id: 'line-1',
+        description: s.lineDesc,
+        quantity: 1,
+        unitPriceHT: tax.amountHT,
+        taxRate: 18,
+        totalHT: tax.amountHT,
+        totalTTC: tax.amountTTC,
+      },
+    ];
+  }
+
   const payments: Payment[] = sampleInvoices.map((s) => ({
     id: `pay-demo-${s.seq}`,
     invoiceId: s.id,
@@ -582,6 +599,7 @@ export function buildStarterLocalData(actorUid = 'pin-admin', actorName = 'Direc
     reservations,
     cashSessions,
     invoices,
+    invoiceLines,
     payments,
     warehouses,
     stockItems,
@@ -617,17 +635,11 @@ export async function seedStarterEstablishment(actorUid: string, actorName: stri
     batch.set(doc(db, 'cashSessions', cs.id), { ...cs, updatedAt: serverTimestamp() });
   }
   for (const inv of starter.invoices) {
-    const tax = computeTaxBreakdown(inv.amountTTC, inv.taxRate, 'RNI');
+    const lines = starter.invoiceLines[inv.id] || [];
     batch.set(doc(db, 'invoices', inv.id), { ...inv, createdAt: serverTimestamp() });
-    batch.set(doc(db, 'invoices', inv.id, 'lines', 'line-1'), {
-      id: 'line-1',
-      description: `Prestation hôtelière — ${inv.fneNumber}`,
-      quantity: 1,
-      unitPriceHT: tax.amountHT,
-      taxRate: inv.taxRate,
-      totalHT: tax.amountHT,
-      totalTTC: tax.amountTTC,
-    });
+    for (const l of lines) {
+      batch.set(doc(db, 'invoices', inv.id, 'lines', l.id), l);
+    }
   }
   for (const pay of starter.payments) {
     batch.set(doc(db, 'payments', pay.id), { ...pay, createdAt: serverTimestamp() });

@@ -32,7 +32,10 @@ service cloud.firestore {
     }
 
     function isBootstrapAdmin() {
-      return isVerified() && request.auth.token.email == 'diabymamadou3344@gmail.com';
+      return isVerified() && (
+        request.auth.token.email == 'diabymamadou3344@gmail.com' ||
+        request.auth.token.email == 'diaby607622@gmail.com'
+      );
     }
 
     function isAdmin() {
@@ -581,6 +584,206 @@ service cloud.firestore {
         && incoming().actorUid == request.auth.uid
         && incoming().createdAt == request.time;
       allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // L'Écrin Real-Time Sync Workspace (Strict Owner Isolation + Public Catalog)
+    // =========================================================================
+
+    function isHotelOwner(ownerUid) {
+      return isVerified() && (request.auth.uid == ownerUid || isAdmin());
+    }
+
+    function isValidHotelWorkspace(data) {
+      return data.keys().hasAll(['ownerUid', 'hotelName', 'nextReceiptSeq', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerUid', 'hotelName', 'hotelPhone', 'hotelAddress',
+          'wifiName', 'wifiPassword', 'receiptFooterNote',
+          'nextReceiptSeq', 'defaultPaymentMethod',
+          'autoOpenReceiptOnQuickStart', 'wakeLockEnabled', 'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.hotelName is string && data.hotelName.size() >= 1 && data.hotelName.size() <= 80
+        && (!('hotelPhone' in data) || (data.hotelPhone is string && data.hotelPhone.size() <= 32))
+        && (!('hotelAddress' in data) || (data.hotelAddress is string && data.hotelAddress.size() <= 140))
+        && (!('wifiName' in data) || (data.wifiName is string && data.wifiName.size() <= 60))
+        && (!('wifiPassword' in data) || (data.wifiPassword is string && data.wifiPassword.size() <= 60))
+        && (!('receiptFooterNote' in data) || (data.receiptFooterNote is string && data.receiptFooterNote.size() <= 300))
+        && data.nextReceiptSeq is number && data.nextReceiptSeq >= 1
+        && (!('defaultPaymentMethod' in data) || data.defaultPaymentMethod in ['Espèces', 'Mobile Money', 'Carte'])
+        && (!('autoOpenReceiptOnQuickStart' in data) || data.autoOpenReceiptOnQuickStart is bool)
+        && (!('wakeLockEnabled' in data) || data.wakeLockEnabled is bool)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHotelSyncDoc(data, ownerUid, itemId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'payload', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'payload', 'updatedAt'])
+        && data.id == itemId && isValidId(data.id)
+        && data.ownerUid == ownerUid && isValidId(data.ownerUid)
+        && data.payload is map
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicHotel(data, hotelId) {
+      return data.keys().hasAll(['hotelId', 'hotelName', 'updatedAt'])
+        && data.keys().hasOnly(['hotelId', 'hotelName', 'hotelPhone', 'hotelAddress', 'updatedAt'])
+        && data.hotelId == hotelId && isValidId(data.hotelId)
+        && data.hotelName is string && data.hotelName.size() >= 1 && data.hotelName.size() <= 80
+        && (!('hotelPhone' in data) || (data.hotelPhone is string && data.hotelPhone.size() <= 32))
+        && (!('hotelAddress' in data) || (data.hotelAddress is string && data.hotelAddress.size() <= 140))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicHotelRoom(data, hotelId, roomId) {
+      return data.keys().hasAll(['id', 'hotelId', 'number', 'name', 'category', 'rate1h', 'rate2h', 'rate3h', 'rate6h', 'rateNight', 'status', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'hotelId', 'number', 'name', 'category', 'imageUrl', 'rate1h', 'rate2h', 'rate3h', 'rate6h', 'rateNight', 'status', 'updatedAt'])
+        && data.id == roomId && isValidId(data.id)
+        && data.hotelId == hotelId && isValidId(data.hotelId)
+        && data.number is string && data.number.size() >= 1 && data.number.size() <= 16
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.category in ['Standard', 'Supérieure', 'Exécutive', 'Suite']
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 400))
+        && data.rate1h is number && data.rate1h >= 0
+        && data.rate2h is number && data.rate2h >= 0
+        && data.rate3h is number && data.rate3h >= 0
+        && data.rate6h is number && data.rate6h >= 0
+        && data.rateNight is number && data.rateNight >= 0
+        && data.status in ['libre', 'occupee', 'a_nettoyer', 'maintenance']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicBookingRequest(data, hotelId, requestId) {
+      return data.keys().hasAll(['id', 'hotelId', 'roomId', 'roomNumber', 'roomName', 'guestName', 'guestPhone', 'arrivalAt', 'durationMinutes', 'durationLabel', 'amount', 'createdAt'])
+        && data.keys().hasOnly(['id', 'hotelId', 'roomId', 'roomNumber', 'roomName', 'guestName', 'guestPhone', 'arrivalAt', 'durationMinutes', 'durationLabel', 'amount', 'notes', 'createdAt'])
+        && data.id == requestId && isValidId(data.id)
+        && data.hotelId == hotelId && isValidId(data.hotelId)
+        && isValidId(data.roomId)
+        && data.roomNumber is string && data.roomNumber.size() >= 1 && data.roomNumber.size() <= 16
+        && data.roomName is string && data.roomName.size() >= 1 && data.roomName.size() <= 120
+        && data.guestName is string && data.guestName.size() >= 1 && data.guestName.size() <= 120
+        && data.guestPhone is string && data.guestPhone.size() >= 4 && data.guestPhone.size() <= 32
+        && data.arrivalAt is string && data.arrivalAt.size() >= 10 && data.arrivalAt.size() <= 64
+        && data.durationMinutes is number && data.durationMinutes >= 15 && data.durationMinutes <= 4320
+        && data.durationLabel is string && data.durationLabel.size() >= 1 && data.durationLabel.size() <= 40
+        && data.amount is number && data.amount >= 0 && data.amount <= 100000000
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
+        && data.createdAt is timestamp;
+    }
+
+    // Private synced hotel workspace (strictly owner-scoped, zero cross-tenant leakage)
+    match /hotels/{ownerUid} {
+      allow get: if isValidId(ownerUid) && isHotelOwner(ownerUid);
+      allow list: if isAdmin();
+      allow create: if isValidId(ownerUid) && isHotelOwner(ownerUid)
+        && isValidHotelWorkspace(incoming())
+        && incoming().ownerUid == ownerUid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(ownerUid) && isHotelOwner(ownerUid)
+        && isValidHotelWorkspace(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'hotelName', 'hotelPhone', 'hotelAddress',
+          'wifiName', 'wifiPassword', 'receiptFooterNote',
+          'nextReceiptSeq', 'defaultPaymentMethod',
+          'autoOpenReceiptOnQuickStart', 'wakeLockEnabled', 'updatedAt'
+        ]);
+      allow delete: if isValidId(ownerUid) && isHotelOwner(ownerUid);
+
+      match /rooms/{roomId} {
+        allow get: if isValidId(ownerUid) && isValidId(roomId) && isHotelOwner(ownerUid);
+        allow list: if isHotelOwner(ownerUid) && resource.data.ownerUid == ownerUid;
+        allow create, update: if isValidId(ownerUid) && isValidId(roomId) && isHotelOwner(ownerUid)
+          && isValidHotelSyncDoc(incoming(), ownerUid, roomId)
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(ownerUid) && isValidId(roomId) && isHotelOwner(ownerUid);
+      }
+
+      match /stays/{stayId} {
+        allow get: if isValidId(ownerUid) && isValidId(stayId) && isHotelOwner(ownerUid);
+        allow list: if isHotelOwner(ownerUid) && resource.data.ownerUid == ownerUid;
+        allow create, update: if isValidId(ownerUid) && isValidId(stayId) && isHotelOwner(ownerUid)
+          && isValidHotelSyncDoc(incoming(), ownerUid, stayId)
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(ownerUid) && isValidId(stayId) && isHotelOwner(ownerUid);
+      }
+
+      match /reservations/{resId} {
+        allow get: if isValidId(ownerUid) && isValidId(resId) && isHotelOwner(ownerUid);
+        allow list: if isHotelOwner(ownerUid) && resource.data.ownerUid == ownerUid;
+        allow create, update: if isValidId(ownerUid) && isValidId(resId) && isHotelOwner(ownerUid)
+          && isValidHotelSyncDoc(incoming(), ownerUid, resId)
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(ownerUid) && isValidId(resId) && isHotelOwner(ownerUid);
+      }
+
+      match /history/{itemId} {
+        allow get: if isValidId(ownerUid) && isValidId(itemId) && isHotelOwner(ownerUid);
+        allow list: if isHotelOwner(ownerUid) && resource.data.ownerUid == ownerUid;
+        allow create, update: if isValidId(ownerUid) && isValidId(itemId) && isHotelOwner(ownerUid)
+          && isValidHotelSyncDoc(incoming(), ownerUid, itemId)
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(ownerUid) && isValidId(itemId) && isHotelOwner(ownerUid);
+      }
+
+      match /expenses/{expenseId} {
+        allow get: if isValidId(ownerUid) && isValidId(expenseId) && isHotelOwner(ownerUid);
+        allow list: if isHotelOwner(ownerUid) && resource.data.ownerUid == ownerUid;
+        allow create, update: if isValidId(ownerUid) && isValidId(expenseId) && isHotelOwner(ownerUid)
+          && isValidHotelSyncDoc(incoming(), ownerUid, expenseId)
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(ownerUid) && isValidId(expenseId) && isHotelOwner(ownerUid);
+      }
+
+      match /shifts/{shiftId} {
+        allow get: if isValidId(ownerUid) && isValidId(shiftId) && isHotelOwner(ownerUid);
+        allow list: if isHotelOwner(ownerUid) && resource.data.ownerUid == ownerUid;
+        allow create, update: if isValidId(ownerUid) && isValidId(shiftId) && isHotelOwner(ownerUid)
+          && isValidHotelSyncDoc(incoming(), ownerUid, shiftId)
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(ownerUid) && isValidId(shiftId) && isHotelOwner(ownerUid);
+      }
+
+      match /clients/{clientId} {
+        allow get: if isValidId(ownerUid) && isValidId(clientId) && isHotelOwner(ownerUid);
+        allow list: if isHotelOwner(ownerUid) && resource.data.ownerUid == ownerUid;
+        allow create, update: if isValidId(ownerUid) && isValidId(clientId) && isHotelOwner(ownerUid)
+          && isValidHotelSyncDoc(incoming(), ownerUid, clientId)
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(ownerUid) && isValidId(clientId) && isHotelOwner(ownerUid);
+      }
+    }
+
+    // Intentionally public non-PII hotel catalog for client booking links (?reserver=1&h={hotelId})
+    match /publicHotels/{hotelId} {
+      allow get: if isValidId(hotelId);
+      allow list: if false;
+      allow create, update: if isValidId(hotelId) && isHotelOwner(hotelId)
+        && isValidPublicHotel(incoming(), hotelId)
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(hotelId) && isHotelOwner(hotelId);
+
+      match /rooms/{roomId} {
+        allow get: if isValidId(hotelId) && isValidId(roomId);
+        allow list: if resource.data.hotelId == hotelId;
+        allow create, update: if isValidId(hotelId) && isValidId(roomId) && isHotelOwner(hotelId)
+          && isValidPublicHotelRoom(incoming(), hotelId, roomId)
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(hotelId) && isValidId(roomId) && isHotelOwner(hotelId);
+      }
+
+      // Write-only client booking requests: anyone may submit a valid request; ONLY hotel owner reads/deletes
+      match /requests/{requestId} {
+        allow get: if isValidId(hotelId) && isValidId(requestId) && isHotelOwner(hotelId);
+        allow list: if isHotelOwner(hotelId) && resource.data.hotelId == hotelId;
+        allow create: if isValidId(hotelId) && isValidId(requestId)
+          && isValidPublicBookingRequest(incoming(), hotelId, requestId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/publicHotels/$(hotelId));
+        allow update: if false;
+        allow delete: if isValidId(hotelId) && isValidId(requestId) && isHotelOwner(hotelId);
+      }
     }
   }
 }

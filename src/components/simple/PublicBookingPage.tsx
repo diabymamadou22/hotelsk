@@ -1,0 +1,507 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  Clock,
+  Copy,
+  MapPin,
+  MessageCircle,
+  Phone,
+  X,
+} from 'lucide-react';
+import { fetchPublicHotelCatalog, submitPublicBookingRequest } from '../../lib/cloudSync';
+import { formatDateTime, formatFCFA, safeId } from '../../lib/format';
+import { BRAND_IMAGES } from '../../lib/seedData';
+import {
+  SimpleReservation,
+  SimpleRoom,
+  SimpleSettings,
+  buildTelHref,
+  buildWhatsAppHref,
+  calculateRoomPrice,
+  formatDurationFrench,
+} from '../../lib/simpleStore';
+
+function toLocalDatetimeInput(date: Date): string {
+  const pad = (v: number) => String(v).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
+    date.getHours()
+  )}:${pad(date.getMinutes())}`;
+}
+
+export function PublicBookingPage({
+  rooms,
+  settings,
+  cloudHotelIdParam,
+  resolveUrl,
+  onSaveLocalReservation,
+  onExitToManager,
+}: {
+  rooms: SimpleRoom[];
+  settings: SimpleSettings;
+  cloudHotelIdParam?: string | null;
+  resolveUrl: (url?: string) => string | undefined;
+  onSaveLocalReservation: (res: SimpleReservation) => void;
+  onExitToManager?: () => void;
+}) {
+  const [liveRooms, setLiveRooms] = useState<SimpleRoom[]>(rooms);
+  const [liveMeta, setLiveMeta] = useState({
+    hotelName: settings.hotelName,
+    hotelPhone: settings.hotelPhone,
+    hotelAddress: settings.hotelAddress,
+  });
+  const [loadingCloud, setLoadingCloud] = useState(Boolean(cloudHotelIdParam));
+  const [usingCloud, setUsingCloud] = useState(false);
+
+  const [selectedRoom, setSelectedRoom] = useState<SimpleRoom | null>(null);
+  const [guestName, setGuestName] = useState('');
+  const [guestPhone, setGuestPhone] = useState('');
+  const [arrivalLocal, setArrivalLocal] = useState(() =>
+    toLocalDatetimeInput(new Date(Date.now() + 60 * 60 * 1000))
+  );
+  const [hours, setHours] = useState('2');
+  const [minutes, setMinutes] = useState('0');
+  const [notes, setNotes] = useState('');
+  const [sentMessage, setSentMessage] = useState<string | null>(null);
+  const [sentOnline, setSentOnline] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  // Sync local prop changes when not overridden by cloud
+  useEffect(() => {
+    if (!usingCloud) {
+      setLiveRooms(rooms);
+      setLiveMeta({
+        hotelName: settings.hotelName,
+        hotelPhone: settings.hotelPhone,
+        hotelAddress: settings.hotelAddress,
+      });
+    }
+  }, [rooms, settings, usingCloud]);
+
+  // Load real live catalog from Firestore when URL has ?h={hotelId}
+  useEffect(() => {
+    if (!cloudHotelIdParam) {
+      setLoadingCloud(false);
+      return;
+    }
+    let active = true;
+    setLoadingCloud(true);
+    fetchPublicHotelCatalog(cloudHotelIdParam)
+      .then((data) => {
+        if (!active) return;
+        if (data && data.rooms.length > 0) {
+          setLiveRooms(data.rooms);
+          setLiveMeta({
+            hotelName: data.hotelName,
+            hotelPhone: data.hotelPhone,
+            hotelAddress: data.hotelAddress,
+          });
+          setUsingCloud(true);
+        }
+      })
+      .catch(() => {
+        // Fallback gracefully to local rooms
+      })
+      .finally(() => {
+        if (active) setLoadingCloud(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [cloudHotelIdParam]);
+
+  const logoSrc = usingCloud ? undefined : resolveUrl(settings.receiptLogoUrl);
+  const totalMinutes = Math.max(
+    30,
+    Math.max(0, Number(hours) || 0) * 60 + Math.max(0, Number(minutes) || 0)
+  );
+  const estAmount = calculateRoomPrice(selectedRoom || undefined, totalMinutes);
+  const hotelHasPhone = Boolean(
+    liveMeta.hotelPhone && liveMeta.hotelPhone.replace(/\D/g, '').length >= 6
+  );
+
+  const openRoom = (room: SimpleRoom) => {
+    setSelectedRoom(room);
+    setGuestName('');
+    setGuestPhone('');
+    setArrivalLocal(toLocalDatetimeInput(new Date(Date.now() + 60 * 60 * 1000)));
+    setHours('2');
+    setMinutes('0');
+    setNotes('');
+    setSentMessage(null);
+    setSentOnline(false);
+  };
+
+  const handleConfirm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedRoom) return;
+    setSubmitting(true);
+    const arrivalDate = new Date(arrivalLocal);
+    const isoArrival = isNaN(arrivalDate.getTime())
+      ? new Date(Date.now() + 60 * 60 * 1000).toISOString()
+      : arrivalDate.toISOString();
+    const durationLabel = formatDurationFrench(totalMinutes);
+
+    const newRes: SimpleReservation = {
+      id: safeId('res'),
+      roomId: selectedRoom.id,
+      roomNumber: selectedRoom.number,
+      roomName: selectedRoom.name,
+      guestName: guestName.trim() || 'Client',
+      guestPhone: guestPhone.trim(),
+      arrivalAt: isoArrival,
+      durationMinutes: totalMinutes,
+      durationLabel,
+      amount: estAmount,
+      ...(notes.trim() ? { notes: notes.trim() } : {}),
+      status: 'en_attente',
+      source: usingCloud ? 'public' : 'local',
+      createdAt: new Date().toISOString(),
+    };
+
+    let deliveredOnline = false;
+    if (cloudHotelIdParam) {
+      try {
+        await submitPublicBookingRequest(cloudHotelIdParam, newRes);
+        deliveredOnline = true;
+      } catch {
+        deliveredOnline = false;
+      }
+    }
+    if (!deliveredOnline) {
+      onSaveLocalReservation(newRes);
+    }
+
+    const msg = [
+      `Bonjour ${liveMeta.hotelName}, je souhaite réserver une chambre :`,
+      `• Chambre : ${selectedRoom.number} — ${selectedRoom.name}`,
+      `• Nom : ${guestName.trim() || 'Client'}`,
+      guestPhone.trim() ? `• Téléphone : ${guestPhone.trim()}` : '',
+      `• Arrivée : ${formatDateTime(isoArrival)}`,
+      `• Durée : ${durationLabel} (estimé : ${formatFCFA(estAmount)})`,
+      notes.trim() ? `• Note : ${notes.trim()}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    setSentOnline(deliveredOnline);
+    setSentMessage(msg);
+    setSubmitting(false);
+  };
+
+  const handleCopy = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2200);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F6F7F9] text-[#111827] flex flex-col">
+      <header className="sticky top-0 z-30 h-16 bg-white/95 backdrop-blur-md border-b border-[#E5E7EB]">
+        <div className="max-w-5xl h-full mx-auto px-4 sm:px-6 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            {logoSrc && (
+              <img
+                src={logoSrc}
+                alt={liveMeta.hotelName}
+                referrerPolicy="no-referrer"
+                className="h-8 w-auto object-contain shrink-0"
+              />
+            )}
+            <span className="font-display text-xl sm:text-2xl font-bold tracking-tight text-[#111827] truncate">
+              {liveMeta.hotelName}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {hotelHasPhone && (
+              <a
+                href={buildTelHref(liveMeta.hotelPhone)}
+                className="h-9 px-3.5 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Phone className="w-3.5 h-3.5" />
+                <span>Appeler</span>
+              </a>
+            )}
+            {onExitToManager && (
+              <button
+                type="button"
+                onClick={onExitToManager}
+                className="h-9 px-3 rounded-xl border border-[#E5E7EB] bg-white text-xs font-medium text-[#4B5563] hover:text-[#111827] inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Gérant</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-8 space-y-8">
+        <section className="space-y-2 max-w-2xl">
+          <h1 className="font-display text-3xl sm:text-4xl font-bold text-[#111827] tracking-tight">
+            Choisissez votre chambre
+          </h1>
+          <p className="text-sm sm:text-base text-[#4B5563] leading-relaxed">
+            Sélectionnez une chambre, indiquez votre heure d’arrivée et votre durée, puis envoyez
+            votre demande pour qu’elle soit préparée avant votre arrivée.
+          </p>
+          {(liveMeta.hotelAddress || liveMeta.hotelPhone) && (
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-1 text-xs text-[#6B7280]">
+              {liveMeta.hotelAddress && (
+                <span className="inline-flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5" />
+                  <span>{liveMeta.hotelAddress}</span>
+                </span>
+              )}
+              {liveMeta.hotelPhone && (
+                <span className="inline-flex items-center gap-1.5 font-mono">
+                  <Phone className="w-3.5 h-3.5" />
+                  <span>{liveMeta.hotelPhone}</span>
+                </span>
+              )}
+            </div>
+          )}
+        </section>
+
+        {loadingCloud ? (
+          <div className="bg-white border border-[#E5E7EB] rounded-2xl p-10 text-center text-sm text-[#6B7280]">
+            Chargement des chambres et tarifs en direct…
+          </div>
+        ) : (
+          <section className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {liveRooms
+              .filter((r) => r.status !== 'maintenance')
+              .map((room) => {
+                const isFree = room.status === 'libre';
+                return (
+                  <article
+                    key={room.id}
+                    className="bg-white border border-[#E5E7EB] rounded-2xl overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex flex-col"
+                  >
+                    <div className="aspect-[16/10] bg-[#EFF1F5] overflow-hidden">
+                      <img
+                        src={resolveUrl(room.imageUrl) || BRAND_IMAGES.chambreAmbre}
+                        alt={room.name}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div className="p-4 flex-1 flex flex-col justify-between gap-4">
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <h2 className="font-display text-xl font-bold text-[#111827] leading-tight">
+                            Ch. {room.number} · {room.name}
+                          </h2>
+                          <span
+                            className={`text-[11px] font-semibold shrink-0 ${
+                              isFree ? 'text-[#059669]' : 'text-[#6B7280]'
+                            }`}
+                          >
+                            {isFree ? 'Disponible' : 'Sur demande'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#6B7280] mt-1">{room.category}</p>
+                        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 mt-3 text-xs tabular-nums">
+                          <span className="font-mono text-base font-bold text-[#111827]">
+                            {formatFCFA(room.rate1h)} / h
+                          </span>
+                          <span className="text-[#6B7280]">2 h : {formatFCFA(room.rate2h)}</span>
+                          <span className="text-[#6B7280]">Nuitée : {formatFCFA(room.rateNight)}</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openRoom(room)}
+                        className="w-full h-10 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] transition-colors"
+                      >
+                        Réserver cette chambre
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+          </section>
+        )}
+      </main>
+
+      {selectedRoom && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#111827]/55 backdrop-blur-xs p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md bg-white border border-[#E5E7EB] rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[#E5E7EB]">
+              <div className="min-w-0">
+                <h2 className="font-display text-xl font-semibold text-[#111827] truncate">
+                  Chambre {selectedRoom.number} · {selectedRoom.name}
+                </h2>
+                <p className="text-xs text-[#6B7280] tabular-nums">
+                  {formatFCFA(selectedRoom.rate1h)} / heure
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedRoom(null)}
+                aria-label="Fermer"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-[#6B7280] hover:bg-[#F6F7F9]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {sentMessage ? (
+              <div className="p-6 space-y-4">
+                <div className="rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] p-4 text-center space-y-1">
+                  <p className="font-display text-lg font-bold text-[#065F46]">
+                    {sentOnline ? 'Demande reçue par l’hôtel !' : 'Demande prête à envoyer'}
+                  </p>
+                  <p className="text-xs text-[#047857]">
+                    {sentOnline
+                      ? 'Vous pouvez aussi envoyer ce récapitulatif sur WhatsApp pour confirmation immédiate.'
+                      : 'Envoyez ce message pour que l’équipe prépare votre chambre avant votre arrivée.'}
+                  </p>
+                </div>
+                <pre className="whitespace-pre-wrap font-sans text-xs text-[#374151] bg-[#F6F7F9] border border-[#E5E7EB] rounded-xl p-3.5 leading-relaxed">
+                  {sentMessage}
+                </pre>
+                {hotelHasPhone ? (
+                  <a
+                    href={buildWhatsAppHref(liveMeta.hotelPhone, sentMessage)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full h-11 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    <span>Envoyer sur WhatsApp</span>
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(sentMessage)}
+                    className="w-full h-11 rounded-xl bg-[#111827] text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
+                  >
+                    {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                    <span>{copied ? 'Message copié' : 'Copier ma demande'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedRoom(null)}
+                  className="w-full h-9 text-xs font-medium text-[#6B7280] hover:text-[#111827]"
+                >
+                  Fermer
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleConfirm} className="p-5 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-[#374151] mb-1">
+                      Votre nom
+                    </label>
+                    <input
+                      value={guestName}
+                      onChange={(e) => setGuestName(e.target.value)}
+                      required
+                      placeholder="Ex. Kouassi Yao"
+                      className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm text-[#111827]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#374151] mb-1">
+                      Votre WhatsApp
+                    </label>
+                    <input
+                      type="tel"
+                      inputMode="tel"
+                      value={guestPhone}
+                      onChange={(e) => setGuestPhone(e.target.value)}
+                      required
+                      placeholder="Ex. 2250700000000"
+                      className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono text-[#111827]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#374151] mb-1">
+                    Date et heure d’arrivée
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={arrivalLocal}
+                    onChange={(e) => setArrivalLocal(e.target.value)}
+                    required
+                    className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono text-[#111827]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-[#374151] mb-1">Heures</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={48}
+                      value={hours}
+                      onChange={(e) => setHours(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono text-[#111827]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#374151] mb-1">Minutes</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={55}
+                      step={5}
+                      value={minutes}
+                      onChange={(e) => setMinutes(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono text-[#111827]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#374151] mb-1">
+                    Préparation souhaitée (facultatif)
+                  </label>
+                  <input
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Ex. Allumer la clim, 2 serviettes…"
+                    className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm text-[#111827]"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] tabular-nums">
+                  <span className="text-xs font-medium text-[#1E40AF] inline-flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>{formatDurationFrench(totalMinutes)}</span>
+                  </span>
+                  <span className="font-mono text-base font-bold text-[#1D4ED8]">
+                    {formatFCFA(estAmount)}
+                  </span>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full h-11 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] disabled:opacity-50"
+                >
+                  {submitting ? 'Envoi…' : 'Confirmer et continuer vers WhatsApp'}
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

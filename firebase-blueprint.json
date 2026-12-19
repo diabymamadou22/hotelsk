@@ -312,6 +312,92 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "action", "target", "actorUid", "createdAt"]
+    },
+    "HotelWorkspace": {
+      "title": "HotelWorkspace",
+      "description": "Paramètres synchronisés d'un hôtel privé appartenant à ownerUid.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hotelName": { "type": "string", "maxLength": 80 },
+        "hotelPhone": { "type": "string", "maxLength": 32 },
+        "hotelAddress": { "type": "string", "maxLength": 140 },
+        "wifiName": { "type": "string", "maxLength": 60 },
+        "wifiPassword": { "type": "string", "maxLength": 60 },
+        "receiptFooterNote": { "type": "string", "maxLength": 300 },
+        "nextReceiptSeq": { "type": "number" },
+        "defaultPaymentMethod": { "type": "string", "enum": ["Espèces", "Mobile Money", "Carte"] },
+        "autoOpenReceiptOnQuickStart": { "type": "boolean" },
+        "wakeLockEnabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "hotelName", "nextReceiptSeq", "updatedAt"]
+    },
+    "HotelSyncItem": {
+      "title": "HotelSyncItem",
+      "description": "Document synchronisé (chambre, séjour, réservation, historique, dépense, caisse, client) sous un hôtel privé.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "updatedAt"]
+    },
+    "PublicHotel": {
+      "title": "PublicHotel",
+      "description": "Vitrine publique non-PII d'un hôtel pour la page de réservation client.",
+      "type": "object",
+      "properties": {
+        "hotelId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hotelName": { "type": "string", "maxLength": 80 },
+        "hotelPhone": { "type": "string", "maxLength": 32 },
+        "hotelAddress": { "type": "string", "maxLength": 140 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["hotelId", "hotelName", "updatedAt"]
+    },
+    "PublicHotelRoom": {
+      "title": "PublicHotelRoom",
+      "description": "Chambre publiée publiquement (tarifs, catégorie, statut de disponibilité).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hotelId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "number": { "type": "string", "maxLength": 16 },
+        "name": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "enum": ["Standard", "Supérieure", "Exécutive", "Suite"] },
+        "imageUrl": { "type": "string", "maxLength": 400 },
+        "rate1h": { "type": "number" },
+        "rate2h": { "type": "number" },
+        "rate3h": { "type": "number" },
+        "rate6h": { "type": "number" },
+        "rateNight": { "type": "number" },
+        "status": { "type": "string", "enum": ["libre", "occupee", "a_nettoyer", "maintenance"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "hotelId", "number", "name", "category", "rate1h", "rate2h", "rate3h", "rate6h", "rateNight", "status", "updatedAt"]
+    },
+    "PublicBookingRequest": {
+      "title": "PublicBookingRequest",
+      "description": "Demande de réservation envoyée depuis la page publique client.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hotelId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomNumber": { "type": "string", "maxLength": 16 },
+        "roomName": { "type": "string", "maxLength": 120 },
+        "guestName": { "type": "string", "maxLength": 120 },
+        "guestPhone": { "type": "string", "maxLength": 32 },
+        "arrivalAt": { "type": "string", "maxLength": 64 },
+        "durationMinutes": { "type": "number" },
+        "durationLabel": { "type": "string", "maxLength": 40 },
+        "amount": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "hotelId", "roomId", "roomNumber", "roomName", "guestName", "guestPhone", "arrivalAt", "durationMinutes", "durationLabel", "amount", "createdAt"]
     }
   },
   "firestore": {
@@ -330,6 +416,17 @@
     "/staffTasks/{taskId}": { "schema": "StaffTask", "description": "Tâches mobiles du personnel d'étage." },
     "/notifications/{notificationId}": { "schema": "AppNotification", "description": "Centre de notifications push clients et internes." },
     "/settings/{settingId}": { "schema": "EstablishmentSettings", "description": "Paramètres globaux de l'établissement et compteurs FNE." },
-    "/auditLogs/{logId}": { "schema": "AuditLog", "description": "Journal d'audit des actions sensibles." }
+    "/auditLogs/{logId}": { "schema": "AuditLog", "description": "Journal d'audit des actions sensibles." },
+    "/hotels/{ownerUid}": { "schema": "HotelWorkspace", "description": "Espace hôtelier privé synchronisé en temps réel." },
+    "/hotels/{ownerUid}/rooms/{roomId}": { "schema": "HotelSyncItem", "description": "Chambres synchronisées de l'hôtel." },
+    "/hotels/{ownerUid}/stays/{stayId}": { "schema": "HotelSyncItem", "description": "Séjours en cours synchronisés." },
+    "/hotels/{ownerUid}/reservations/{resId}": { "schema": "HotelSyncItem", "description": "Réservations synchronisées." },
+    "/hotels/{ownerUid}/history/{itemId}": { "schema": "HotelSyncItem", "description": "Historique complet synchronisé." },
+    "/hotels/{ownerUid}/expenses/{expenseId}": { "schema": "HotelSyncItem", "description": "Dépenses synchronisées." },
+    "/hotels/{ownerUid}/shifts/{shiftId}": { "schema": "HotelSyncItem", "description": "Sessions de caisse synchronisées." },
+    "/hotels/{ownerUid}/clients/{clientId}": { "schema": "HotelSyncItem", "description": "Fiches clients / notes synchronisées." },
+    "/publicHotels/{hotelId}": { "schema": "PublicHotel", "description": "Vitrine publique non-PII d'un hôtel." },
+    "/publicHotels/{hotelId}/rooms/{roomId}": { "schema": "PublicHotelRoom", "description": "Catalogue public des chambres et tarifs horaires." },
+    "/publicHotels/{hotelId}/requests/{requestId}": { "schema": "PublicBookingRequest", "description": "Demandes de réservation soumises par les clients." }
   }
 }
