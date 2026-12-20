@@ -151,16 +151,27 @@ interface InlineToast {
 }
 
 const SHARED_TARGET_KEY = 'lecrin_shared_target_hotel_v1';
+const CORE_SERVER_COLS: SyncCollectionName[] = [
+  'rooms',
+  'stays',
+  'reservations',
+  'history',
+  'expenses',
+  'shifts',
+  'clients',
+];
 
 export function RoomBoardApp() {
   const [state, setState] = useState<SimpleState>(() => loadSimpleState());
   const [cloudHotelIdParam] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
-    const fromUrl = new URLSearchParams(window.location.search).get('h');
+    const params = new URLSearchParams(window.location.search);
+    const fromUrl = params.get('h');
     if (fromUrl) {
-      const isPublic = new URLSearchParams(window.location.search).get('reserver') === '1';
+      const isPublic = params.get('reserver') === '1' || params.get('suivi') === '1';
       if (!isPublic) {
         try {
+          localStorage.setItem(SHARED_TARGET_KEY, fromUrl);
           sessionStorage.setItem(SHARED_TARGET_KEY, fromUrl);
         } catch {
           // ignore
@@ -169,7 +180,9 @@ export function RoomBoardApp() {
       return fromUrl;
     }
     try {
-      return sessionStorage.getItem(SHARED_TARGET_KEY);
+      return (
+        localStorage.getItem(SHARED_TARGET_KEY) || sessionStorage.getItem(SHARED_TARGET_KEY)
+      );
     } catch {
       return null;
     }
@@ -200,9 +213,12 @@ export function RoomBoardApp() {
   const syncCacheRef = useRef<SyncDiffCache | null>(null);
   const liveReadyRef = useRef(false);
   const cloudWorkspaceExistsRef = useRef(false);
+  const workspaceServerSeenRef = useRef(false);
+  const initialServerColsRef = useRef<Set<SyncCollectionName>>(new Set());
   const stateRef = useRef(state);
   const knownPendingMembersRef = useRef<Set<string>>(new Set());
   const cloudSyncErrorShownRef = useRef(false);
+  const applyingExternalStorageRef = useRef(false);
   const [tab, setTab] = useState<ViewTab>('rooms');
   const [filter, setFilter] = useState<FilterMode>('all');
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -241,8 +257,29 @@ export function RoomBoardApp() {
 
   // Persist every state change automatically on this device
   useEffect(() => {
+    if (applyingExternalStorageRef.current) {
+      applyingExternalStorageRef.current = false;
+      return;
+    }
     saveSimpleState(state);
   }, [state]);
+
+  // Same-device cross-tab sync when operating locally before Google sign-in
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== 'lecrin_simple_board_v1' || !e.newValue) return;
+      if (liveReadyRef.current) return;
+      try {
+        const next = loadSimpleState();
+        applyingExternalStorageRef.current = true;
+        setState(next);
+      } catch {
+        // ignore malformed storage event
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   // Load user-uploaded custom images from IndexedDB
   useEffect(() => {
@@ -398,8 +435,22 @@ export function RoomBoardApp() {
     cloudSyncErrorShownRef.current = false;
     liveReadyRef.current = false;
     cloudWorkspaceExistsRef.current = false;
+    workspaceServerSeenRef.current = false;
+    initialServerColsRef.current = new Set();
     const cache = createSyncDiffCache(activeHotelId);
     syncCacheRef.current = cache;
+
+    const maybeUnlockAutoPush = () => {
+      if (liveReadyRef.current) return;
+      if (!workspaceServerSeenRef.current || !cloudWorkspaceExistsRef.current) return;
+      const allCoreSeen = CORE_SERVER_COLS.every((col) =>
+        initialServerColsRef.current.has(col)
+      );
+      if (allCoreSeen) {
+        liveReadyRef.current = true;
+        setCloudLiveActive(true);
+      }
+    };
 
     setState((prev) =>
       prev.settings.cloudHotelId === activeHotelId
@@ -408,15 +459,18 @@ export function RoomBoardApp() {
     );
 
     const unsubWorkspace = subscribeHotelWorkspace(activeHotelId, cache, {
-      onWorkspaceSettings: (patch, exists) => {
+      onWorkspaceSettings: (patch, exists, meta) => {
         if (!exists) {
+          // Never treat an empty local IndexedDB cache as a missing server workspace!
+          if (meta.fromCache) return;
+          workspaceServerSeenRef.current = true;
           cloudWorkspaceExistsRef.current = false;
-          liveReadyRef.current = true;
-          setCloudLiveActive(true);
           if (cloudIsOwner) {
             pushHotelWorkspaceDiff(activeHotelId, stateRef.current, cache, { isManager: true })
               .then(() => {
                 cloudWorkspaceExistsRef.current = true;
+                liveReadyRef.current = true;
+                setCloudLiveActive(true);
                 setState((prev) => ({
                   ...prev,
                   settings: {
@@ -439,8 +493,11 @@ export function RoomBoardApp() {
           return;
         }
         cloudWorkspaceExistsRef.current = true;
-        liveReadyRef.current = true;
-        setCloudLiveActive(true);
+        if (!meta.fromCache) {
+          workspaceServerSeenRef.current = true;
+          setCloudLiveActive(true);
+          maybeUnlockAutoPush();
+        }
         setState((prev) => ({
           ...prev,
           settings: {
@@ -449,7 +506,15 @@ export function RoomBoardApp() {
           },
         }));
       },
-      onCollectionUpdate: (name: SyncCollectionName, items: unknown[]) => {
+      onCollectionUpdate: (name: SyncCollectionName, items: unknown[], meta) => {
+        if (!meta.fromCache) {
+          initialServerColsRef.current.add(name);
+          maybeUnlockAutoPush();
+        }
+        // Avoid overwriting local rooms/history with an empty unconfirmed cache snapshot
+        if (meta.fromCache && items.length === 0 && !cloudWorkspaceExistsRef.current) {
+          return;
+        }
         if (!cloudWorkspaceExistsRef.current && items.length === 0) {
           return;
         }
@@ -457,7 +522,7 @@ export function RoomBoardApp() {
           const sorted = [...(items as SimpleRoom[])].sort((a, b) =>
             String(a.number || '').localeCompare(String(b.number || ''), 'fr', { numeric: true })
           );
-          if (sorted.length > 0 || cloudWorkspaceExistsRef.current) {
+          if (sorted.length > 0 || (cloudWorkspaceExistsRef.current && !meta.fromCache)) {
             setState((prev) => ({ ...prev, rooms: sorted }));
           }
         } else if (name === 'stays') {
@@ -607,7 +672,7 @@ export function RoomBoardApp() {
     };
   }, [activeHotelId, cloudIsOwner, pushToast]);
 
-  // Debounced diff-based auto-push (1.2s) so every local change syncs live with zero write loops
+  // Debounced diff-based auto-push (1s) so every local change syncs live with zero write loops
   useEffect(() => {
     if (!activeHotelId || !cloudLiveActive || !liveReadyRef.current || !syncCacheRef.current) {
       return;
@@ -620,7 +685,7 @@ export function RoomBoardApp() {
       }).catch(() => {
         // Silent retry on next state change or reconnect
       });
-    }, 1200);
+    }, 1000);
     return () => window.clearTimeout(timer);
   }, [
     activeHotelId,
@@ -645,6 +710,26 @@ export function RoomBoardApp() {
     state.settings.autoOpenReceiptOnQuickStart,
     state.settings.wakeLockEnabled,
   ]);
+
+  // Flush any pending local diff automatically when reconnecting or returning to foreground
+  useEffect(() => {
+    if (!activeHotelId || !cloudLiveActive) return;
+    const flushPending = () => {
+      if (!liveReadyRef.current || !syncCacheRef.current) return;
+      if (document.visibilityState !== 'visible') return;
+      pushHotelWorkspaceDiff(activeHotelId, stateRef.current, syncCacheRef.current, {
+        isManager: cloudCanManage,
+      }).catch(() => {
+        // Retried automatically on next connectivity event
+      });
+    };
+    window.addEventListener('online', flushPending);
+    document.addEventListener('visibilitychange', flushPending);
+    return () => {
+      window.removeEventListener('online', flushPending);
+      document.removeEventListener('visibilitychange', flushPending);
+    };
+  }, [activeHotelId, cloudLiveActive, cloudCanManage]);
 
   // Derived overdue / alert lists
   const overdueStays = useMemo(
@@ -1863,9 +1948,20 @@ export function RoomBoardApp() {
       const user = await signInHotelCloud();
       setCloudUserUid(user.uid);
       setCloudUserEmail(user.email || user.displayName || 'Compte connecté');
-      pushToast(`Connecté : ${user.email || 'Compte Google'}. Synchro temps réel en cours.`);
-    } catch {
-      pushToast('Connexion Google annulée ou indisponible.', 'warn');
+      pushToast(`Connecté : ${user.email || 'Compte Google'}. Synchro temps réel active.`);
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code || '';
+      if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        pushToast(
+          `Domaine non autorisé (${host}). Ajoutez-le dans Firebase Console → Authentication → Domaines autorisés.`,
+          'err'
+        );
+      } else if (code === 'auth/popup-blocked') {
+        pushToast('Fenêtre de connexion bloquée. Autorisez les pop-ups puis réessayez.', 'warn');
+      } else {
+        pushToast('Connexion Google annulée ou indisponible.', 'warn');
+      }
     } finally {
       setCloudSyncing(false);
     }
@@ -2318,21 +2414,25 @@ export function RoomBoardApp() {
 
         {tab === 'rooms' && (
           <div className="space-y-2.5">
-            {/* Shared multi-device link connection / approval banner */}
-            {!publicView && cloudHotelIdParam && !cloudLiveActive && (
-              <div className="bg-[#EFF6FF] border border-[#BFDBFE] rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 text-[#1E40AF] min-w-0">
-                  <Cloud className="w-4 h-4 shrink-0 text-[#2563EB]" />
-                  <p className="text-xs sm:text-sm font-medium">
+            {/* Compact live multi-device sync bar — hidden once live sync is active */}
+            {!publicView && !cloudLiveActive && (
+              <div className="bg-[#EFF6FF] border border-[#BFDBFE] rounded-lg px-3 py-1.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[#1E40AF] min-w-0">
+                  <Cloud className="w-3.5 h-3.5 shrink-0 text-[#2563EB]" />
+                  <p className="text-xs font-medium truncate">
                     {!cloudUserUid
-                      ? 'Lien partagé détecté — connectez-vous avec Google pour synchroniser cet appareil en temps réel.'
+                      ? cloudHotelIdParam
+                        ? 'Connectez Google pour synchroniser cet appareil en direct.'
+                        : 'Mode local — connectez Google pour synchroniser tous vos appareils.'
                       : myMembership === 'loading'
-                      ? 'Vérification de l’accès à l’hôtel partagé…'
+                      ? 'Connexion à l’hôtel partagé…'
                       : myMembership === 'unavailable'
-                      ? 'Pour synchroniser avec cet hôtel, connectez le compte Google principal (ou déployez les nouvelles règles Firebase).'
+                      ? 'Utilisez le compte Google principal (ou publiez firestore.rules).'
                       : myMembership && myMembership.role === 'pending'
-                      ? 'Demande envoyée — en attente d’autorisation par le gérant dans Réglages.'
-                      : 'Connectez cet appareil à l’hôtel partagé pour voir les mêmes chambres en direct.'}
+                      ? 'En attente d’autorisation du gérant (Réglages).'
+                      : cloudHotelIdParam && isJoiningSharedHotel && myMembership === null
+                      ? 'Demandez l’accès pour synchroniser cet appareil.'
+                      : 'Synchronisation temps réel en cours…'}
                   </p>
                 </div>
                 {!cloudUserUid ? (
@@ -2340,18 +2440,18 @@ export function RoomBoardApp() {
                     type="button"
                     disabled={cloudSyncing}
                     onClick={handleCloudSignIn}
-                    className="h-8 px-3 rounded-lg bg-[#2563EB] text-white text-xs font-semibold hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 self-start sm:self-auto disabled:opacity-50"
+                    className="h-7 px-2.5 rounded-md bg-[#2563EB] text-white text-[11px] font-semibold hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 disabled:opacity-50"
                   >
                     Connecter
                   </button>
-                ) : myMembership === null ? (
+                ) : isJoiningSharedHotel && myMembership === null ? (
                   <button
                     type="button"
                     disabled={cloudSyncing}
                     onClick={handleRequestSharedAccess}
-                    className="h-8 px-3 rounded-lg bg-[#2563EB] text-white text-xs font-semibold hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 self-start sm:self-auto disabled:opacity-50"
+                    className="h-7 px-2.5 rounded-md bg-[#2563EB] text-white text-[11px] font-semibold hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 disabled:opacity-50"
                   >
-                    Demander l’accès
+                    Demander
                   </button>
                 ) : null}
               </div>

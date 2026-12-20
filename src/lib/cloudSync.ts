@@ -521,9 +521,14 @@ export async function pullHotelWorkspace(ownerUid: string): Promise<Partial<Simp
   }
 }
 
+export interface SnapshotMeta {
+  fromCache: boolean;
+  hasPendingWrites: boolean;
+}
+
 export interface LiveWorkspaceCallbacks {
-  onWorkspaceSettings: (patch: Partial<SimpleSettings>, exists: boolean) => void;
-  onCollectionUpdate: (name: SyncCollectionName, items: unknown[]) => void;
+  onWorkspaceSettings: (patch: Partial<SimpleSettings>, exists: boolean, meta: SnapshotMeta) => void;
+  onCollectionUpdate: (name: SyncCollectionName, items: unknown[], meta: SnapshotMeta) => void;
   onError?: (error: unknown, path: string) => void;
 }
 
@@ -533,7 +538,8 @@ export interface LiveWorkspaceCallbacks {
  * history, expenses, shifts, and clients within milliseconds.
  *
  * Updates `cache` BEFORE notifying React state so remote snapshots are never
- * echoed back to Firestore.
+ * echoed back to Firestore. Uses `includeMetadataChanges: true` so the caller
+ * always receives the server-confirmed snapshot when `fromCache` turns false.
  */
 export function subscribeHotelWorkspace(
   ownerUid: string,
@@ -542,15 +548,21 @@ export function subscribeHotelWorkspace(
 ): () => void {
   const safeOwnerUid = sanitizeId(ownerUid);
   const unsubs: Array<() => void> = [];
+  const lastDataJson = new Map<string, string>();
 
   // 1. Workspace settings document
   const wsPath = `hotels/${safeOwnerUid}`;
   unsubs.push(
     onSnapshot(
       doc(db, 'hotels', safeOwnerUid),
+      { includeMetadataChanges: true },
       (snap) => {
+        const meta: SnapshotMeta = {
+          fromCache: snap.metadata.fromCache,
+          hasPendingWrites: snap.metadata.hasPendingWrites,
+        };
         if (!snap.exists()) {
-          callbacks.onWorkspaceSettings({}, false);
+          callbacks.onWorkspaceSettings({}, false, meta);
           return;
         }
         const ws = snap.data();
@@ -567,8 +579,9 @@ export function subscribeHotelWorkspace(
           wakeLockEnabled: typeof ws.wakeLockEnabled === 'boolean' ? ws.wakeLockEnabled : true,
         } as SimpleSettings);
 
-        if (!snap.metadata.hasPendingWrites) {
-          cache.workspaceJson = stableJson(normalized);
+        const wsJson = stableJson(normalized);
+        if (!meta.hasPendingWrites && !meta.fromCache) {
+          cache.workspaceJson = wsJson;
         }
         callbacks.onWorkspaceSettings(
           {
@@ -576,7 +589,8 @@ export function subscribeHotelWorkspace(
             cloudHotelId: safeOwnerUid,
             cloudLastSyncAt: new Date().toISOString(),
           },
-          true
+          true,
+          meta
         );
       },
       (error) => {
@@ -596,7 +610,12 @@ export function subscribeHotelWorkspace(
     unsubs.push(
       onSnapshot(
         q,
+        { includeMetadataChanges: true },
         (snap) => {
+          const meta: SnapshotMeta = {
+            fromCache: snap.metadata.fromCache,
+            hasPendingWrites: snap.metadata.hasPendingWrites,
+          };
           const items: unknown[] = [];
           const nextMap = new Map<string, string>();
           for (const d of snap.docs) {
@@ -605,10 +624,16 @@ export function subscribeHotelWorkspace(
             items.push(payload);
             nextMap.set(sanitizeId(String(payload.id || d.id)), stableJson(cleanMap(payload)));
           }
-          if (!snap.metadata.hasPendingWrites) {
+          if (!meta.hasPendingWrites && !meta.fromCache) {
             cache.collections[subName] = nextMap;
           }
-          callbacks.onCollectionUpdate(subName, items);
+          const combinedJson = stableJson(items);
+          const prevJson = lastDataJson.get(subName);
+          if (meta.fromCache && prevJson === combinedJson) {
+            return;
+          }
+          lastDataJson.set(subName, combinedJson);
+          callbacks.onCollectionUpdate(subName, items, meta);
         },
         (error) => {
           callbacks.onError?.(error, subPath);
@@ -626,7 +651,12 @@ export function subscribeHotelWorkspace(
         where('ownerUid', '==', safeOwnerUid),
         limit(100)
       ),
+      { includeMetadataChanges: true },
       (snap) => {
+        const meta: SnapshotMeta = {
+          fromCache: snap.metadata.fromCache,
+          hasPendingWrites: snap.metadata.hasPendingWrites,
+        };
         const items: unknown[] = [];
         const nextMap = new Map<string, string>();
         for (const d of snap.docs) {
@@ -635,10 +665,10 @@ export function subscribeHotelWorkspace(
           items.push(payload);
           nextMap.set(sanitizeId(String(payload.id || d.id)), stableJson(cleanMap(payload)));
         }
-        if (!snap.metadata.hasPendingWrites) {
+        if (!meta.hasPendingWrites && !meta.fromCache) {
           cache.collections.staff = nextMap;
         }
-        callbacks.onCollectionUpdate('staff', items);
+        callbacks.onCollectionUpdate('staff', items, meta);
       },
       () => {
         // Gracefully ignore when old firestore.rules do not yet include /staff
