@@ -1595,6 +1595,31 @@ export async function uploadHotelGalleryImage(
   }
 }
 
+/** Ensures an existing gallery photo is mirrored once to the public booking gallery. */
+export async function mirrorPublicGalleryImage(
+  ownerUid: string,
+  img: CustomGalleryImage
+): Promise<void> {
+  const safeOwnerUid = sanitizeId(ownerUid);
+  const safeImageId = sanitizeId(img.id);
+  if (!safeOwnerUid || !safeImageId) return;
+  if (
+    !img.dataUrl ||
+    img.dataUrl.length > MAX_GALLERY_DATA_URL_LEN ||
+    !/^data:image\/(jpeg|png|webp);base64,/.test(img.dataUrl)
+  ) {
+    return;
+  }
+  const refKey = (img.ref || `custom-img:${safeImageId}`).slice(0, 160);
+  await setDoc(doc(db, 'publicHotels', safeOwnerUid, 'gallery', safeImageId), {
+    id: safeImageId,
+    hotelId: safeOwnerUid,
+    ref: refKey,
+    dataUrl: img.dataUrl,
+    updatedAt: serverTimestamp(),
+  }).catch(() => {});
+}
+
 /** Fetches public compressed room gallery images (ref -> dataUrl) once for the booking page. */
 export async function fetchPublicHotelGallery(
   hotelId: string

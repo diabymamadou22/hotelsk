@@ -47,6 +47,7 @@ import {
   deleteGuestExtensionRequest,
   getCurrentDomainHostname,
   getCurrentDomainKey,
+  mirrorPublicGalleryImage,
   publishPublicStayPass,
   pullHotelWorkspace,
   pushHotelWorkspace,
@@ -261,6 +262,7 @@ export function RoomBoardApp() {
   const [customImages, setCustomImages] = useState<CustomGalleryImage[]>([]);
   const customImagesRef = useRef<CustomGalleryImage[]>([]);
   const uploadedGalleryIdsRef = useRef<Set<string>>(new Set());
+  const mirroredPublicGalleryRef = useRef<Set<string>>(new Set());
   const [toasts, setToasts] = useState<InlineToast[]>([]);
   const lastAlarmRef = useRef<Map<string, number>>(new Map());
   const preAlertedRef = useRef<Set<string>>(new Set());
@@ -850,6 +852,10 @@ export function RoomBoardApp() {
       for (const img of remoteImages) {
         uploadedGalleryIdsRef.current.add(img.id);
         void saveCustomGalleryImage(img).catch(() => {});
+        if (cloudIsOwner && !mirroredPublicGalleryRef.current.has(img.id)) {
+          mirroredPublicGalleryRef.current.add(img.id);
+          void mirrorPublicGalleryImage(activeHotelId, img);
+        }
       }
       if (remoteImages.length > 0) {
         setCustomImages((prev) => {
@@ -989,7 +995,7 @@ export function RoomBoardApp() {
   useEffect(() => {
     const { soundEnabled, continuousAlarm, alarmSound, alarmVolume } = state.settings;
     const shouldContinuouslyRing =
-      soundEnabled && continuousAlarm && unacknowledgedOverdue.length > 0;
+      !isHousekeeping && soundEnabled && continuousAlarm && unacknowledgedOverdue.length > 0;
 
     if (shouldContinuouslyRing) {
       if (!isAlarmRinging()) {
@@ -999,6 +1005,7 @@ export function RoomBoardApp() {
       stopContinuousAlarm();
     }
   }, [
+    isHousekeeping,
     unacknowledgedOverdue.length,
     state.settings.soundEnabled,
     state.settings.continuousAlarm,
@@ -1008,6 +1015,7 @@ export function RoomBoardApp() {
 
   // 5-min reminder, initial notification & non-continuous repeat watcher
   useEffect(() => {
+    if (isHousekeeping) return;
     const {
       soundEnabled,
       continuousAlarm,
@@ -1139,7 +1147,7 @@ export function RoomBoardApp() {
         }
       }
     }
-  }, [nowMs, state.stays, state.settings, pushToast]);
+  }, [isHousekeeping, nowMs, state.stays, state.settings, pushToast]);
 
   const customImageMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -1496,6 +1504,7 @@ export function RoomBoardApp() {
       amount: number;
       depositAmount: number;
       paymentMethod: PaymentMethodSimple;
+      paymentRef?: string;
       notes?: string;
     }
   ) => {
@@ -1515,6 +1524,7 @@ export function RoomBoardApp() {
       amount: Math.max(0, updates.amount),
       depositAmount: Math.max(0, updates.depositAmount),
       paymentMethod: updates.paymentMethod,
+      paymentRef: updates.paymentMethod === 'Mobile Money' ? updates.paymentRef : undefined,
       notes: updates.notes,
     };
 
@@ -2048,10 +2058,19 @@ export function RoomBoardApp() {
   };
 
   const handleUpdateSettings = (patch: Partial<SimpleSettings>) => {
+    const nextSettings: SimpleSettings = { ...state.settings, ...patch };
     setState((prev) => ({
       ...prev,
       settings: { ...prev.settings, ...patch },
     }));
+    if (activeHotelId && ('wifiName' in patch || 'wifiPassword' in patch)) {
+      for (const stay of state.stays) {
+        if (stay.guestToken) {
+          const stayRoom = state.rooms.find((r) => r.id === stay.roomId);
+          publishPublicStayPass(activeHotelId, stay, nextSettings, stayRoom, 'en_cours');
+        }
+      }
+    }
   };
 
   const handleSaveRoom = (room: SimpleRoom) => {
@@ -2787,7 +2806,7 @@ export function RoomBoardApp() {
           <InstallAppMobileBar />
 
         {/* Global pending guest QR extension approval banner (visible on all tabs) */}
-        {pendingExtRequests.length > 0 && (
+        {!isHousekeeping && pendingExtRequests.length > 0 && (
           <div className="mb-2 space-y-1.5 no-print">
             {pendingExtRequests.map((req) => (
               <div
@@ -2842,7 +2861,7 @@ export function RoomBoardApp() {
         )}
 
         {/* Global pre-expiry client reminder banner with 1-tap pre-filled WhatsApp message */}
-        {preAlertStays.length > 0 && (
+        {!isHousekeeping && preAlertStays.length > 0 && (
           <div className="mb-2 space-y-1.5 no-print">
             {preAlertStays.map((stay) => {
               const room = state.rooms.find((r) => r.id === stay.roomId);
@@ -2916,7 +2935,7 @@ export function RoomBoardApp() {
         )}
 
         {/* Single global overdue alert bar (replaces duplicate Chambres banner) */}
-        {overdueStays.length > 0 && (
+        {!isHousekeeping && overdueStays.length > 0 && (
           <div className="mb-2.5 bg-[#DC2626] text-white rounded-xl px-3.5 py-2 flex items-center justify-between gap-2 shadow-xs no-print">
             <div className="flex items-center gap-2 min-w-0">
               <BellRing className="w-4 h-4 shrink-0" />
@@ -2958,7 +2977,7 @@ export function RoomBoardApp() {
         )}
 
         {/* Global live multi-device sync bar — visible on every tab until live sync is active */}
-        {!publicView && !cloudLiveActive && (
+        {!publicView && !cloudLiveActive && !isHousekeeping && (
           <div className="mb-2.5 bg-[#EFF6FF] border border-[#BFDBFE] rounded-lg px-3 py-2 flex items-center justify-between gap-2 no-print">
             <div className="flex items-center gap-2 text-[#1E40AF] min-w-0">
               <Cloud className="w-4 h-4 shrink-0 text-[#2563EB]" />
@@ -3037,13 +3056,15 @@ export function RoomBoardApp() {
                   >
                     Marquer prête
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setTab('reservations')}
-                    className="text-xs font-medium text-[#4B5563] hover:text-[#111827] whitespace-nowrap"
-                  >
-                    Voir
-                  </button>
+                  {!isHousekeeping && (
+                    <button
+                      type="button"
+                      onClick={() => setTab('reservations')}
+                      className="text-xs font-medium text-[#4B5563] hover:text-[#111827] whitespace-nowrap"
+                    >
+                      Voir
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -3054,46 +3075,54 @@ export function RoomBoardApp() {
                 <h1 className="font-display text-xl sm:text-2xl font-semibold text-[#111827] tracking-tight leading-none">
                   Chambres
                 </h1>
-                <button
-                  type="button"
-                  onClick={() => setTab('history')}
-                  className="mt-1 text-xs text-[#6B7280] hover:text-[#111827] tabular-nums inline-flex items-center gap-1.5"
-                >
-                  <span>{stats.todayCount} passage{stats.todayCount > 1 ? 's' : ''}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-semibold text-[#111827]">{formatFCFA(stats.todayRevenue)}</span>
-                </button>
+                {isHousekeeping ? (
+                  <p className="mt-1 text-xs text-[#6B7280]">
+                    Suivi nettoyage et disponibilité
+                  </p>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setTab('history')}
+                    className="mt-1 text-xs text-[#6B7280] hover:text-[#111827] tabular-nums inline-flex items-center gap-1.5"
+                  >
+                    <span>{stats.todayCount} passage{stats.todayCount > 1 ? 's' : ''}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-semibold text-[#111827]">{formatFCFA(stats.todayRevenue)}</span>
+                  </button>
+                )}
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    unlockAudio();
-                    const next = !state.settings.soundEnabled;
-                    if (!next) stopContinuousAlarm();
-                    handleUpdateSettings({ soundEnabled: next });
-                    pushToast(next ? 'Alarme sonore activée.' : 'Alarme sonore coupée.');
-                  }}
-                  aria-label={state.settings.soundEnabled ? 'Couper le son' : 'Activer le son'}
-                  title={state.settings.soundEnabled ? `Son ${state.settings.alarmVolume}%` : 'Muet'}
-                  className={`h-10 min-w-[40px] px-2.5 rounded-xl border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
-                    state.settings.soundEnabled
-                      ? 'bg-white border-[#E5E7EB] text-[#111827] hover:bg-[#F9FAFB]'
-                      : 'bg-[#FEF2F2] border-[#FECACA] text-[#DC2626]'
-                  }`}
-                >
-                  {state.settings.soundEnabled ? (
-                    <>
-                      <Volume2 className="w-4 h-4 text-[#059669]" />
-                      <span className="hidden sm:inline">{state.settings.alarmVolume}%</span>
-                    </>
-                  ) : (
-                    <>
-                      <VolumeX className="w-4 h-4" />
-                      <span className="hidden sm:inline">Muet</span>
-                    </>
-                  )}
-                </button>
+                {!isHousekeeping && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      unlockAudio();
+                      const next = !state.settings.soundEnabled;
+                      if (!next) stopContinuousAlarm();
+                      handleUpdateSettings({ soundEnabled: next });
+                      pushToast(next ? 'Alarme sonore activée.' : 'Alarme sonore coupée.');
+                    }}
+                    aria-label={state.settings.soundEnabled ? 'Couper le son' : 'Activer le son'}
+                    title={state.settings.soundEnabled ? `Son ${state.settings.alarmVolume}%` : 'Muet'}
+                    className={`h-10 min-w-[40px] px-2.5 rounded-xl border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                      state.settings.soundEnabled
+                        ? 'bg-white border-[#E5E7EB] text-[#111827] hover:bg-[#F9FAFB]'
+                        : 'bg-[#FEF2F2] border-[#FECACA] text-[#DC2626]'
+                    }`}
+                  >
+                    {state.settings.soundEnabled ? (
+                      <>
+                        <Volume2 className="w-4 h-4 text-[#059669]" />
+                        <span className="hidden sm:inline">{state.settings.alarmVolume}%</span>
+                      </>
+                    ) : (
+                      <>
+                        <VolumeX className="w-4 h-4" />
+                        <span className="hidden sm:inline">Muet</span>
+                      </>
+                    )}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -3179,14 +3208,16 @@ export function RoomBoardApp() {
                     : 'Aucune chambre dans ce filtre'}
                 </p>
                 {state.rooms.length === 0 ? (
-                  <button
-                    type="button"
-                    onClick={openNewRoom}
-                    className="px-4 py-2.5 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Ajouter ma première chambre</span>
-                  </button>
+                  !isHousekeeping ? (
+                    <button
+                      type="button"
+                      onClick={openNewRoom}
+                      className="px-4 py-2.5 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Ajouter ma première chambre</span>
+                    </button>
+                  ) : null
                 ) : (
                   <button
                     type="button"
@@ -3362,7 +3393,7 @@ export function RoomBoardApp() {
                                 {formatFCFA(room.rate1h)} / h · 2 h : {formatFCFA(room.rate2h)}
                               </p>
                             )}
-                            {stay && (stay.consumptions?.length || 0) > 0 && (
+                            {!isHousekeeping && stay && (stay.consumptions?.length || 0) > 0 && (
                               <p className="text-[11px] font-semibold text-[#2563EB] mt-0.5 truncate tabular-nums inline-flex items-center gap-1">
                                 <Coffee className="w-3 h-3 shrink-0" />
                                 <span>
@@ -3370,7 +3401,7 @@ export function RoomBoardApp() {
                                 </span>
                               </p>
                             )}
-                            {stay && getBalanceBreakdown(stay.amount, stay.depositAmount).remaining > 0 && (
+                            {!isHousekeeping && stay && getBalanceBreakdown(stay.amount, stay.depositAmount).remaining > 0 && (
                               <p className="text-[11px] font-semibold text-[#B45309] mt-0.5 truncate tabular-nums">
                                 Reste :{' '}
                                 {formatFCFA(
@@ -3444,127 +3475,141 @@ export function RoomBoardApp() {
                               </div>
                             </div>
 
-                            {/* Single WhatsApp reminder CTA when soon or overdue */}
-                            {(isSoon || isOverdue) && hasPhone && stay.guestPhone && (
-                              <a
-                                href={buildWhatsAppHref(stay.guestPhone, waMsg)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className={`w-full h-10 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
-                                  isOverdue
-                                    ? 'bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] hover:bg-[#FEE2E2]'
-                                    : 'bg-[#FFF7ED] border border-[#FDBA74] text-[#C2410C] hover:bg-[#FFEDD5]'
-                                }`}
-                              >
-                                <MessageCircle className="w-4 h-4" />
-                                <span>
-                                  {isOverdue
-                                    ? 'Prévenir sur WhatsApp (échu)'
-                                    : `Rappel WhatsApp (${Math.max(1, minutesLeft)} min)`}
-                                </span>
-                              </a>
-                            )}
-
-                            {/* Thumb-friendly 2-row controls (40-44px targets, zero duplicate WhatsApp) */}
-                            <div className="space-y-1.5">
-                              <div className="grid grid-cols-2 gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => handleExtendStay(stay, 60)}
-                                  className="h-10 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] text-xs font-semibold text-[#111827] hover:bg-[#EFF1F5] inline-flex items-center justify-center gap-1 whitespace-nowrap"
-                                >
-                                  <Plus className="w-3.5 h-3.5 text-[#2563EB]" />
-                                  <span>+1 h</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleFinishStay(stay)}
-                                  className={`h-10 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
-                                    isOverdue
-                                      ? 'bg-[#DC2626] text-white hover:bg-[#B91C1C]'
-                                      : 'bg-[#111827] text-white hover:bg-[#1F2937]'
-                                  }`}
-                                >
-                                  <LogOut className="w-3.5 h-3.5" />
-                                  <span>Libérer</span>
-                                </button>
+                            {isHousekeeping ? (
+                              <div className="h-10 rounded-xl bg-[#F3F4F6] border border-[#E5E7EB] text-xs font-medium text-[#4B5563] flex items-center justify-center">
+                                Chambre occupée
                               </div>
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => setStayToEdit(stay)}
-                                  className="flex-1 h-9 rounded-xl border border-[#E5E7EB] bg-white hover:bg-[#F6F7F9] text-xs font-medium text-[#111827] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-                                >
-                                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#2563EB]" />
-                                  <span>Gérer / Extras</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setActiveReceipt(buildStayReceipt(stay))}
-                                  title="Imprimer le reçu client"
-                                  aria-label="Imprimer le reçu client"
-                                  className="w-9 h-9 rounded-xl border border-[#E5E7EB] bg-white hover:bg-[#F6F7F9] flex items-center justify-center text-[#111827] shrink-0"
-                                >
-                                  <Printer className="w-4 h-4" />
-                                </button>
-                                {hasPhone && stay.guestPhone && (
-                                  <>
-                                    <a
-                                      href={buildTelHref(stay.guestPhone)}
-                                      title={`Appeler ${stay.guestPhone}`}
-                                      aria-label="Appeler le client"
-                                      className="w-9 h-9 rounded-xl border border-[#E5E7EB] bg-white hover:bg-[#F6F7F9] flex items-center justify-center text-[#2563EB] shrink-0"
-                                    >
-                                      <Phone className="w-4 h-4" />
-                                    </a>
-                                    {!(isSoon || isOverdue) && (
-                                      <a
-                                        href={buildWhatsAppHref(stay.guestPhone, waMsg)}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        title={`WhatsApp ${stay.guestPhone}`}
-                                        aria-label="Contacter sur WhatsApp"
-                                        className="w-9 h-9 rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] hover:bg-[#DCFCE7] flex items-center justify-center text-[#15803D] shrink-0"
-                                      >
-                                        <MessageCircle className="w-4 h-4" />
-                                      </a>
-                                    )}
-                                  </>
+                            ) : (
+                              <>
+                                {/* Single WhatsApp reminder CTA when soon or overdue */}
+                                {(isSoon || isOverdue) && hasPhone && stay.guestPhone && (
+                                  <a
+                                    href={buildWhatsAppHref(stay.guestPhone, waMsg)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className={`w-full h-10 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                                      isOverdue
+                                        ? 'bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] hover:bg-[#FEE2E2]'
+                                        : 'bg-[#FFF7ED] border border-[#FDBA74] text-[#C2410C] hover:bg-[#FFEDD5]'
+                                    }`}
+                                  >
+                                    <MessageCircle className="w-4 h-4" />
+                                    <span>
+                                      {isOverdue
+                                        ? 'Prévenir sur WhatsApp (échu)'
+                                        : `Rappel WhatsApp (${Math.max(1, minutesLeft)} min)`}
+                                    </span>
+                                  </a>
                                 )}
-                              </div>
-                            </div>
+
+                                {/* Thumb-friendly 2-row controls (40-44px targets, zero duplicate WhatsApp) */}
+                                <div className="space-y-1.5">
+                                  <div className="grid grid-cols-2 gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleExtendStay(stay, 60)}
+                                      className="h-10 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] text-xs font-semibold text-[#111827] hover:bg-[#EFF1F5] inline-flex items-center justify-center gap-1 whitespace-nowrap"
+                                    >
+                                      <Plus className="w-3.5 h-3.5 text-[#2563EB]" />
+                                      <span>+1 h</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleFinishStay(stay)}
+                                      className={`h-10 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
+                                        isOverdue
+                                          ? 'bg-[#DC2626] text-white hover:bg-[#B91C1C]'
+                                          : 'bg-[#111827] text-white hover:bg-[#1F2937]'
+                                      }`}
+                                    >
+                                      <LogOut className="w-3.5 h-3.5" />
+                                      <span>Libérer</span>
+                                    </button>
+                                  </div>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setStayToEdit(stay)}
+                                      className="flex-1 h-9 rounded-xl border border-[#E5E7EB] bg-white hover:bg-[#F6F7F9] text-xs font-medium text-[#111827] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                                    >
+                                      <SlidersHorizontal className="w-3.5 h-3.5 text-[#2563EB]" />
+                                      <span>Gérer / Extras</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setActiveReceipt(buildStayReceipt(stay))}
+                                      title="Imprimer le reçu client"
+                                      aria-label="Imprimer le reçu client"
+                                      className="w-9 h-9 rounded-xl border border-[#E5E7EB] bg-white hover:bg-[#F6F7F9] flex items-center justify-center text-[#111827] shrink-0"
+                                    >
+                                      <Printer className="w-4 h-4" />
+                                    </button>
+                                    {hasPhone && stay.guestPhone && (
+                                      <>
+                                        <a
+                                          href={buildTelHref(stay.guestPhone)}
+                                          title={`Appeler ${stay.guestPhone}`}
+                                          aria-label="Appeler le client"
+                                          className="w-9 h-9 rounded-xl border border-[#E5E7EB] bg-white hover:bg-[#F6F7F9] flex items-center justify-center text-[#2563EB] shrink-0"
+                                        >
+                                          <Phone className="w-4 h-4" />
+                                        </a>
+                                        {!(isSoon || isOverdue) && (
+                                          <a
+                                            href={buildWhatsAppHref(stay.guestPhone, waMsg)}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            title={`WhatsApp ${stay.guestPhone}`}
+                                            aria-label="Contacter sur WhatsApp"
+                                            className="w-9 h-9 rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] hover:bg-[#DCFCE7] flex items-center justify-center text-[#15803D] shrink-0"
+                                          >
+                                            <MessageCircle className="w-4 h-4" />
+                                          </a>
+                                        )}
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+                              </>
+                            )}
                           </div>
                         ) : room.status === 'libre' ? (
-                          /* Thumb-friendly 1-tap start buttons (44px) directly on free room card */
-                          <div className="flex items-center gap-1.5">
-                            {([1, 2, 3] as const).map((h) => (
+                          isHousekeeping ? (
+                            <div className="h-11 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-xs font-semibold text-[#047857] flex items-center justify-center">
+                              Prête à louer
+                            </div>
+                          ) : (
+                            /* Thumb-friendly 1-tap start buttons (44px) directly on free room card */
+                            <div className="flex items-center gap-1.5">
+                              {([1, 2, 3] as const).map((h) => (
+                                <button
+                                  key={h}
+                                  type="button"
+                                  onClick={() => handleQuickStart(room, h)}
+                                  className={`flex-1 h-11 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap active:scale-[0.97] ${
+                                    h === 2
+                                      ? 'bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] hover:bg-[#2563EB] hover:text-white hover:border-[#2563EB]'
+                                      : 'bg-[#F9FAFB] border-[#E5E7EB] text-[#111827] hover:bg-[#111827] hover:text-white hover:border-[#111827]'
+                                  }`}
+                                >
+                                  {h} h
+                                </button>
+                              ))}
                               <button
-                                key={h}
                                 type="button"
-                                onClick={() => handleQuickStart(room, h)}
-                                className={`flex-1 h-11 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap active:scale-[0.97] ${
-                                  h === 2
-                                    ? 'bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] hover:bg-[#2563EB] hover:text-white hover:border-[#2563EB]'
-                                    : 'bg-[#F9FAFB] border-[#E5E7EB] text-[#111827] hover:bg-[#111827] hover:text-white hover:border-[#111827]'
-                                }`}
+                                onClick={() => {
+                                  unlockAudio();
+                                  setPreselectedRoomId(room.id);
+                                  setCheckInOpen(true);
+                                }}
+                                title="Plus d'options (nom, téléphone, acompte, nuitée, durée perso)"
+                                aria-label="Plus d'options d'entrée"
+                                className="w-11 h-11 rounded-xl border border-[#E5E7EB] bg-white text-[#6B7280] hover:text-[#111827] hover:bg-[#F9FAFB] flex items-center justify-center shrink-0"
                               >
-                                {h} h
+                                <MoreHorizontal className="w-4 h-4" />
                               </button>
-                            ))}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                unlockAudio();
-                                setPreselectedRoomId(room.id);
-                                setCheckInOpen(true);
-                              }}
-                              title="Plus d'options (nom, téléphone, acompte, nuitée, durée perso)"
-                              aria-label="Plus d'options d'entrée"
-                              className="w-11 h-11 rounded-xl border border-[#E5E7EB] bg-white text-[#6B7280] hover:text-[#111827] hover:bg-[#F9FAFB] flex items-center justify-center shrink-0"
-                            >
-                              <MoreHorizontal className="w-4 h-4" />
-                            </button>
-                          </div>
+                            </div>
+                          )
                         ) : room.status === 'maintenance' ? (
                           <button
                             type="button"

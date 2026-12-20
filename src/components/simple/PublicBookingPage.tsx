@@ -364,13 +364,13 @@ export function PublicBookingPage({
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md bg-white border border-[#E5E7EB] rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[90dvh] overflow-y-auto app-scroll pb-safe-modal">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-[#E5E7EB]">
+          <div className="w-full max-w-md bg-[#14171E] border border-white/10 rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[90dvh] overflow-y-auto app-scroll pb-safe-modal text-[#F8F6F1]">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
               <div className="min-w-0">
-                <h2 className="font-display text-xl font-semibold text-[#111827] truncate">
+                <h2 className="font-display text-xl font-semibold text-[#F8F6F1] truncate">
                   Chambre {selectedRoom.number} · {selectedRoom.name}
                 </h2>
-                <p className="text-xs text-[#6B7280] tabular-nums">
+                <p className="text-xs text-[#E3C58E] font-mono tabular-nums">
                   {formatFCFA(selectedRoom.rate1h)} / heure
                 </p>
               </div>
@@ -378,7 +378,7 @@ export function PublicBookingPage({
                 type="button"
                 onClick={() => setSelectedRoom(null)}
                 aria-label="Fermer"
-                className="w-8 h-8 rounded-lg flex items-center justify-center text-[#6B7280] hover:bg-[#F6F7F9]"
+                className="w-9 h-9 rounded-xl flex items-center justify-center text-[#B8AEA0] hover:text-[#F8F6F1] hover:bg-white/10"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -386,17 +386,17 @@ export function PublicBookingPage({
 
             {sentMessage ? (
               <div className="p-6 space-y-4">
-                <div className="rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] p-4 text-center space-y-1">
-                  <p className="font-display text-lg font-bold text-[#065F46]">
+                <div className="rounded-2xl bg-[#16A34A]/15 border border-[#22C55E]/30 p-4 text-center space-y-1">
+                  <p className="font-display text-lg font-bold text-[#86EFAC]">
                     {sentOnline ? 'Demande reçue par l’hôtel !' : 'Demande prête à envoyer'}
                   </p>
-                  <p className="text-xs text-[#047857]">
+                  <p className="text-xs text-[#BBF7D0]/90">
                     {sentOnline
                       ? 'Vous pouvez aussi envoyer ce récapitulatif sur WhatsApp pour confirmation immédiate.'
                       : 'Envoyez ce message pour que l’équipe prépare votre chambre avant votre arrivée.'}
                   </p>
                 </div>
-                <pre className="whitespace-pre-wrap font-sans text-xs text-[#374151] bg-[#F6F7F9] border border-[#E5E7EB] rounded-xl p-3.5 leading-relaxed">
+                <pre className="whitespace-pre-wrap font-sans text-xs text-[#E5E0D8] bg-[#1C2029] border border-white/10 rounded-xl p-3.5 leading-relaxed">
                   {sentMessage}
                 </pre>
                 {hotelHasPhone ? (
@@ -413,7 +413,7 @@ export function PublicBookingPage({
                   <button
                     type="button"
                     onClick={() => handleCopy(sentMessage)}
-                    className="w-full h-11 rounded-xl bg-[#111827] text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
+                    className="w-full h-11 rounded-xl bg-[#E3C58E] text-[#0B0D11] text-sm font-bold inline-flex items-center justify-center gap-2 hover:bg-[#ECD3A3]"
                   >
                     {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                     <span>{copied ? 'Message copié' : 'Copier ma demande'}</span>
@@ -422,7 +422,7 @@ export function PublicBookingPage({
                 <button
                   type="button"
                   onClick={() => setSelectedRoom(null)}
-                  className="w-full h-9 text-xs font-medium text-[#6B7280] hover:text-[#111827]"
+                  className="w-full h-9 text-xs font-medium text-[#B8AEA0] hover:text-[#F8F6F1]"
                 >
                   Fermer
                 </button>
@@ -431,7 +431,7 @@ export function PublicBookingPage({
               <form onSubmit={handleConfirm} className="p-5 space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-medium text-[#374151] mb-1">
+                    <label className="block text-xs font-medium text-[#C7B89C] mb-1">
                       Votre nom
                     </label>
                     <input
@@ -439,11 +439,11 @@ export function PublicBookingPage({
                       onChange={(e) => setGuestName(e.target.value)}
                       required
                       placeholder="Ex. Kouassi Yao"
-                      className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm text-[#111827]"
+                      className="w-full h-10 px-3 rounded-xl bg-[#1C2029] border border-white/10 text-sm text-[#F8F6F1] placeholder:text-[#6B7280] focus:border-[#D6B478] focus:outline-none"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-[#374151] mb-1">
+                    <label className="block text-xs font-medium text-[#C7B89C] mb-1">
                       Votre WhatsApp
                     </label>
                     <input
@@ -453,13 +453,13 @@ export function PublicBookingPage({
                       onChange={(e) => setGuestPhone(e.target.value)}
                       required
                       placeholder="Ex. 2250700000000"
-                      className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono text-[#111827]"
+                      className="w-full h-10 px-3 rounded-xl bg-[#1C2029] border border-white/10 text-sm font-mono text-[#F8F6F1] placeholder:text-[#6B7280] focus:border-[#D6B478] focus:outline-none"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-[#374151] mb-1">
+                  <label className="block text-xs font-medium text-[#C7B89C] mb-1">
                     Date et heure d’arrivée
                   </label>
                   <input
@@ -467,24 +467,24 @@ export function PublicBookingPage({
                     value={arrivalLocal}
                     onChange={(e) => setArrivalLocal(e.target.value)}
                     required
-                    className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono text-[#111827]"
+                    className="w-full h-10 px-3 rounded-xl bg-[#1C2029] border border-white/10 text-sm font-mono text-[#F8F6F1] [color-scheme:dark] focus:border-[#D6B478] focus:outline-none"
                   />
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-medium text-[#374151] mb-1">Heures</label>
+                    <label className="block text-xs font-medium text-[#C7B89C] mb-1">Heures</label>
                     <input
                       type="number"
                       min={0}
                       max={48}
                       value={hours}
                       onChange={(e) => setHours(e.target.value)}
-                      className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono text-[#111827]"
+                      className="w-full h-10 px-3 rounded-xl bg-[#1C2029] border border-white/10 text-sm font-mono text-[#F8F6F1] focus:border-[#D6B478] focus:outline-none"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-[#374151] mb-1">Minutes</label>
+                    <label className="block text-xs font-medium text-[#C7B89C] mb-1">Minutes</label>
                     <input
                       type="number"
                       min={0}
@@ -492,29 +492,29 @@ export function PublicBookingPage({
                       step={5}
                       value={minutes}
                       onChange={(e) => setMinutes(e.target.value)}
-                      className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono text-[#111827]"
+                      className="w-full h-10 px-3 rounded-xl bg-[#1C2029] border border-white/10 text-sm font-mono text-[#F8F6F1] focus:border-[#D6B478] focus:outline-none"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-[#374151] mb-1">
+                  <label className="block text-xs font-medium text-[#C7B89C] mb-1">
                     Préparation souhaitée (facultatif)
                   </label>
                   <input
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                     placeholder="Ex. Allumer la clim, 2 serviettes…"
-                    className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm text-[#111827]"
+                    className="w-full h-10 px-3 rounded-xl bg-[#1C2029] border border-white/10 text-sm text-[#F8F6F1] placeholder:text-[#6B7280] focus:border-[#D6B478] focus:outline-none"
                   />
                 </div>
 
-                <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] tabular-nums">
-                  <span className="text-xs font-medium text-[#1E40AF] inline-flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5" />
+                <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#D6B478]/12 border border-[#D6B478]/35 tabular-nums">
+                  <span className="text-xs font-medium text-[#F3DFB8] inline-flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-[#D6B478]" />
                     <span>{formatDurationFrench(totalMinutes)}</span>
                   </span>
-                  <span className="font-mono text-base font-bold text-[#1D4ED8]">
+                  <span className="font-mono text-base font-bold text-[#E3C58E]">
                     {formatFCFA(estAmount)}
                   </span>
                 </div>
@@ -522,7 +522,7 @@ export function PublicBookingPage({
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="w-full h-11 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] disabled:opacity-50"
+                  className="w-full h-11 rounded-xl bg-[#E3C58E] text-[#0B0D11] text-sm font-bold hover:bg-[#ECD3A3] disabled:opacity-50 transition-colors"
                 >
                   {submitting ? 'Envoi…' : 'Confirmer et continuer vers WhatsApp'}
                 </button>

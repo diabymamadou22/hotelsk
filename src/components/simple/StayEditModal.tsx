@@ -38,6 +38,7 @@ export function StayEditModal({
     amount: number;
     depositAmount: number;
     paymentMethod: PaymentMethodSimple;
+    paymentRef?: string;
     notes?: string;
   }) => void;
   onExtend: (stay: ActiveStay, addMinutes: number, extraAmount: number, paidNow: boolean, labelSuffix: string) => void;
@@ -55,6 +56,7 @@ export function StayEditModal({
   const [amount, setAmount] = useState('0');
   const [deposit, setDeposit] = useState('0');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodSimple>('Espèces');
+  const [paymentRef, setPaymentRef] = useState('');
   const [notes, setNotes] = useState('');
   const [confirmCancel, setConfirmCancel] = useState(false);
 
@@ -77,6 +79,7 @@ export function StayEditModal({
     setAmount(String(stay.amount));
     setDeposit(String(typeof stay.depositAmount === 'number' ? stay.depositAmount : stay.amount));
     setPaymentMethod(stay.paymentMethod || 'Espèces');
+    setPaymentRef(stay.paymentRef || '');
     setNotes(stay.notes || '');
     setConfirmCancel(false);
     setExtMinutes(60);
@@ -122,6 +125,9 @@ export function StayEditModal({
       amount: numAmt,
       depositAmount: numDep,
       paymentMethod,
+      ...(paymentMethod === 'Mobile Money' && paymentRef.trim()
+        ? { paymentRef: paymentRef.trim().slice(0, 64) }
+        : {}),
       ...(notes.trim() ? { notes: notes.trim() } : {}),
     });
     onClose();
@@ -592,6 +598,21 @@ export function StayEditModal({
                 </select>
               </label>
             </div>
+
+            {paymentMethod === 'Mobile Money' && (
+              <label className="block">
+                <span className="block text-xs font-medium text-[#374151] mb-1">
+                  Référence transaction Mobile Money (facultatif)
+                </span>
+                <input
+                  value={paymentRef}
+                  onChange={(e) => setPaymentRef(e.target.value)}
+                  placeholder="Ex. T2410.1234"
+                  maxLength={64}
+                  className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-xs font-mono text-[#111827]"
+                />
+              </label>
+            )}
 
             {remaining > 0 && (
               <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] text-xs tabular-nums">
