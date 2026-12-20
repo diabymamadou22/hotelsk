@@ -1260,16 +1260,44 @@ export function SimpleSettingsView({
               label="Sonnerie continue"
             />
           </div>
-          <div className="flex items-center justify-between gap-4 pt-3 border-t border-[#F1F5F9]">
-            <div>
-              <p className="text-sm font-medium text-[#111827]">Pré-alerte 5 minutes avant</p>
-              <p className="text-xs text-[#6B7280]">Un bip discret 5 min avant la fin du séjour.</p>
+          <div className="space-y-2.5 pt-3 border-t border-[#F1F5F9]">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <p className="text-sm font-medium text-[#111827]">
+                  Rappel avant la fin du séjour
+                </p>
+                <p className="text-xs text-[#6B7280]">
+                  Bip discret, notification et bouton WhatsApp prérempli avant l’échéance.
+                </p>
+              </div>
+              <SwitchToggle
+                checked={settings.warn5MinBefore}
+                onChange={(v) => onUpdateSettings({ warn5MinBefore: v })}
+                label="Activer le rappel avant la fin du séjour"
+              />
             </div>
-            <SwitchToggle
-              checked={settings.warn5MinBefore}
-              onChange={(v) => onUpdateSettings({ warn5MinBefore: v })}
-              label="Activer la pré-alerte 5 minutes avant"
-            />
+            {settings.warn5MinBefore && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-xs text-[#6B7280] mr-1">Délai :</span>
+                {([5, 10, 15, 20] as const).map((min) => {
+                  const active = (settings.preAlertMinutes || 10) === min;
+                  return (
+                    <button
+                      key={min}
+                      type="button"
+                      onClick={() => onUpdateSettings({ preAlertMinutes: min })}
+                      className={`h-8 px-3 rounded-lg text-xs font-semibold border transition-colors ${
+                        active
+                          ? 'bg-[#111827] border-[#111827] text-white'
+                          : 'bg-white border-[#E5E7EB] text-[#374151] hover:bg-[#F6F7F9]'
+                      }`}
+                    >
+                      {min} min avant
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
           <div className="flex items-center justify-between gap-4 pt-3 border-t border-[#F1F5F9]">
             <div>

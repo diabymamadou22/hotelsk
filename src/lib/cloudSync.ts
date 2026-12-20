@@ -1121,10 +1121,25 @@ export async function submitGuestExtensionRequest(
   }
 }
 
-/** Admin listener for incoming guest extension requests sent from receipt QR codes. */
+/** Removes a processed (approved or rejected) guest extension request. */
+export async function deleteGuestExtensionRequest(
+  ownerUid: string,
+  requestId: string
+): Promise<void> {
+  const safeOwnerUid = sanitizeId(ownerUid);
+  const safeReqId = sanitizeId(requestId);
+  if (!safeOwnerUid || !safeReqId) return;
+  try {
+    await deleteDoc(doc(db, 'publicHotels', safeOwnerUid, 'extensionRequests', safeReqId));
+  } catch {
+    // Ignore gracefully if already removed or rules differ
+  }
+}
+
+/** Admin live listener for pending guest extension requests awaiting validation. */
 export function subscribeIncomingExtensionRequests(
   ownerUid: string,
-  onIncoming: (requests: GuestExtensionRequest[]) => void
+  onChange: (requests: GuestExtensionRequest[]) => void
 ): () => void {
   const safeOwnerUid = sanitizeId(ownerUid);
   const q = query(
@@ -1135,11 +1150,16 @@ export function subscribeIncomingExtensionRequests(
   return onSnapshot(
     q,
     (snap) => {
-      if (snap.empty) return;
-      const incoming: GuestExtensionRequest[] = [];
-      for (const docSnap of snap.docs) {
+      const pending: GuestExtensionRequest[] = snap.docs.map((docSnap) => {
         const d = docSnap.data();
-        incoming.push({
+        const ts = d.createdAt as { toDate?: () => Date } | undefined;
+        const createdIso =
+          ts && typeof ts.toDate === 'function'
+            ? ts.toDate().toISOString()
+            : typeof d.createdAt === 'string'
+            ? d.createdAt
+            : new Date().toISOString();
+        return {
           id: String(d.id || docSnap.id),
           hotelId: String(d.hotelId || safeOwnerUid),
           passId: String(d.passId || ''),
@@ -1149,12 +1169,11 @@ export function subscribeIncomingExtensionRequests(
           addMinutes: Math.max(15, Math.min(720, Number(d.addMinutes) || 60)),
           durationLabel: String(d.durationLabel || '+1 h'),
           extraAmount: Math.max(0, Number(d.extraAmount) || 0),
-          createdAt: new Date().toISOString(),
-        });
-        // Delete after reading so each extension is applied exactly once
-        deleteDoc(docSnap.ref).catch(() => {});
-      }
-      if (incoming.length > 0) onIncoming(incoming);
+          createdAt: createdIso,
+        };
+      });
+      pending.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      onChange(pending);
     },
     () => {
       // Gracefully ignore when updated firestore.rules are not yet deployed

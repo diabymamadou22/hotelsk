@@ -87,7 +87,16 @@ export function GuestStayPage() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [selectedMinutes, setSelectedMinutes] = useState(60);
   const [sending, setSending] = useState(false);
-  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [pendingRequest, setPendingRequest] = useState<{
+    label: string;
+    extraPrice: number;
+    baselineEndsAt: string;
+    sentAtMs: number;
+  } | null>(null);
+  const [feedback, setFeedback] = useState<{
+    type: 'ok' | 'pending' | 'err';
+    text: string;
+  } | null>(null);
 
   // Live 1-second timer tick
   useEffect(() => {
@@ -109,6 +118,26 @@ export function GuestStayPage() {
         if (remote) {
           setPass(remote);
           setLiveConnected(true);
+          setPendingRequest((prev) => {
+            if (!prev) return null;
+            const prevEnd = new Date(prev.baselineEndsAt).getTime();
+            const nextEnd = new Date(remote.endsAt).getTime();
+            if (nextEnd > prevEnd + 1000) {
+              setFeedback({
+                type: 'ok',
+                text: `Prolongation ${prev.label} acceptée ! Votre chronomètre vient d’être mis à jour.`,
+              });
+              return null;
+            }
+            if (remote.lastExtensionLabel === 'Refusée') {
+              setFeedback({
+                type: 'err',
+                text: 'Votre demande de prolongation a été refusée par la réception. Veuillez nous appeler si besoin.',
+              });
+              return null;
+            }
+            return prev;
+          });
         }
       },
       () => {
@@ -178,9 +207,15 @@ export function GuestStayPage() {
         durationLabel: selectedLabel,
         extraAmount: extraPrice,
       });
+      setPendingRequest({
+        label: selectedLabel,
+        extraPrice,
+        baselineEndsAt: pass.endsAt,
+        sentAtMs: Date.now(),
+      });
       setFeedback({
-        type: 'ok',
-        text: `Prolongation de ${selectedLabel} (${formatFCFA(extraPrice)}) envoyée à la réception. Votre chronomètre va se mettre à jour automatiquement.`,
+        type: 'pending',
+        text: `Demande de ${selectedLabel} (${formatFCFA(extraPrice)}) envoyée — en attente de validation par la réception. Cette page se mettra à jour automatiquement.`,
       });
     } catch {
       setFeedback({
@@ -367,7 +402,7 @@ export function GuestStayPage() {
 
                 <button
                   type="button"
-                  disabled={sending}
+                  disabled={sending || Boolean(pendingRequest)}
                   onClick={handleRequestExtension}
                   className="w-full h-12 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] inline-flex items-center justify-center gap-2 disabled:opacity-50"
                 >
@@ -375,7 +410,9 @@ export function GuestStayPage() {
                   <span>
                     {sending
                       ? 'Envoi en cours…'
-                      : `Ajouter ${selectedLabel} (+${formatFCFA(extraPrice)})`}
+                      : pendingRequest
+                      ? `En attente de validation (${pendingRequest.label})`
+                      : `Demander ${selectedLabel} (+${formatFCFA(extraPrice)})`}
                   </span>
                 </button>
 
@@ -384,11 +421,15 @@ export function GuestStayPage() {
                     className={`rounded-xl border px-3.5 py-2.5 text-xs font-medium flex items-start gap-2 ${
                       feedback.type === 'ok'
                         ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
+                        : feedback.type === 'pending'
+                        ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]'
                         : 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
                     }`}
                   >
                     {feedback.type === 'ok' ? (
                       <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-[#059669]" />
+                    ) : feedback.type === 'pending' ? (
+                      <Clock className="w-4 h-4 shrink-0 mt-0.5 text-[#D97706]" />
                     ) : (
                       <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#DC2626]" />
                     )}

@@ -39,6 +39,7 @@ import {
   SyncDiffCache,
   buildGuestStayUrl,
   createSyncDiffCache,
+  deleteGuestExtensionRequest,
   publishPublicStayPass,
   pullHotelWorkspace,
   pushHotelWorkspace,
@@ -78,6 +79,7 @@ import {
   SimpleState,
   StaffMember,
   buildClientDirectory,
+  buildReminderWhatsAppMessage,
   buildTelHref,
   buildWhatsAppHref,
   computeAdjustedRoomPrice,
@@ -193,8 +195,8 @@ export function RoomBoardApp() {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).get('suivi') === '1';
   });
-  const [guestExtAlerts, setGuestExtAlerts] = useState<GuestExtensionRequest[]>([]);
-  const processedExtIdsRef = useRef<Set<string>>(new Set());
+  const [pendingExtRequests, setPendingExtRequests] = useState<GuestExtensionRequest[]>([]);
+  const knownPendingExtIdsRef = useRef<Set<string>>(new Set());
   const syncCacheRef = useRef<SyncDiffCache | null>(null);
   const liveReadyRef = useRef(false);
   const cloudWorkspaceExistsRef = useRef(false);
@@ -527,64 +529,18 @@ export function RoomBoardApp() {
 
     let unsubExtensions: (() => void) | null = null;
     try {
-      unsubExtensions = subscribeIncomingExtensionRequests(activeHotelId, (incoming) => {
-        for (const req of incoming) {
-          if (processedExtIdsRef.current.has(req.id)) continue;
-          processedExtIdsRef.current.add(req.id);
-
-          const curState = stateRef.current;
-          const targetStay =
-            curState.stays.find((s) => s.id === req.stayId) ||
-            curState.stays.find((s) => s.guestToken && s.guestToken === req.passId);
-          if (!targetStay) continue;
-
-          const nowVal = Date.now();
-          const baseMs = Math.max(nowVal, new Date(targetStay.endsAt).getTime());
-          const nextEnd = new Date(baseMs + req.addMinutes * 60 * 1000).toISOString();
-          const safeExtra = Math.max(0, Math.round(req.extraAmount));
-          const updatedStay: ActiveStay = {
-            ...targetStay,
-            durationMinutes: targetStay.durationMinutes + req.addMinutes,
-            durationLabel: `${targetStay.durationLabel} ${req.durationLabel}`,
-            endsAt: nextEnd,
-            amount: targetStay.amount + safeExtra,
-            extensionsCount: (targetStay.extensionsCount || 0) + 1,
-            alertDismissed: false,
-            preAlertPlayed: false,
-            snoozedUntil: undefined,
-            lastGuestExtensionAt: req.createdAt,
-            lastGuestExtensionLabel: req.durationLabel,
-            lastGuestExtensionAmount: safeExtra,
-          };
-
-          lastAlarmRef.current.delete(targetStay.id);
-          preAlertedRef.current.delete(targetStay.id);
-
-          setState((prev) => ({
-            ...prev,
-            stays: prev.stays.map((s) => (s.id === targetStay.id ? updatedStay : s)),
-            auditLog: [
-              createAuditEntry({
-                actorName: 'Client (QR)',
-                actorRole: 'reception',
-                category: 'sejour',
-                action: 'Prolongation client via QR code',
-                target: `Ch. ${targetStay.roomNumber}`,
-                details: `${req.durationLabel} · +${formatFCFA(safeExtra)} à facturer`,
-              }),
-              ...prev.auditLog,
-            ].slice(0, 500),
-          }));
-
-          const targetRoom = curState.rooms.find((r) => r.id === targetStay.roomId);
-          publishPublicStayPass(activeHotelId, updatedStay, curState.settings, targetRoom, 'en_cours');
+      unsubExtensions = subscribeIncomingExtensionRequests(activeHotelId, (pending) => {
+        setPendingExtRequests(pending);
+        const curState = stateRef.current;
+        for (const req of pending) {
+          if (knownPendingExtIdsRef.current.has(req.id)) continue;
+          knownPendingExtIdsRef.current.add(req.id);
 
           if (curState.settings.soundEnabled) {
             playGentleReminder(curState.settings.alarmVolume);
           }
-          setGuestExtAlerts((prev) => [req, ...prev.slice(0, 4)]);
           pushToast(
-            `Prolongation client Ch. ${targetStay.roomNumber} : ${req.durationLabel} (+${formatFCFA(safeExtra)} à facturer).`,
+            `Demande de prolongation Ch. ${req.roomNumber} (${req.durationLabel} · +${formatFCFA(req.extraAmount)}) en attente de validation.`,
             'warn'
           );
 
@@ -594,14 +550,32 @@ export function RoomBoardApp() {
             'Notification' in window &&
             Notification.permission === 'granted'
           ) {
+            const title = `Demande de prolongation — Ch. ${req.roomNumber}`;
+            const body = `${req.durationLabel} (+${formatFCFA(req.extraAmount)}) — Validez ou refusez dans l’app.`;
             try {
-              new Notification(`Prolongation client — Ch. ${targetStay.roomNumber}`, {
-                body: `${req.durationLabel} ajouté (+${formatFCFA(safeExtra)} à facturer).`,
+              const notif = new Notification(title, {
+                body,
                 icon: '/pwa-192x192.png',
-                tag: `ext-${req.id}`,
+                tag: `ext-req-${req.id}`,
+                requireInteraction: true,
               });
+              notif.onclick = () => {
+                window.focus();
+                notif.close();
+              };
             } catch {
-              // ignore restricted notification context
+              if ('serviceWorker' in navigator) {
+                navigator.serviceWorker.ready
+                  .then((reg) =>
+                    reg.showNotification(title, {
+                      body,
+                      icon: '/pwa-192x192.png',
+                      tag: `ext-req-${req.id}`,
+                      requireInteraction: true,
+                    })
+                  )
+                  .catch(() => {});
+              }
             }
           }
         }
@@ -678,6 +652,20 @@ export function RoomBoardApp() {
     [state.stays, nowMs]
   );
 
+  const preAlertLeadMinutes = Math.max(1, state.settings.preAlertMinutes || 10);
+
+  const preAlertStays = useMemo(
+    () =>
+      state.settings.warn5MinBefore
+        ? state.stays.filter((s) => {
+            if (s.preAlertPlayed) return false;
+            const remaining = new Date(s.endsAt).getTime() - nowMs;
+            return remaining > 0 && remaining <= preAlertLeadMinutes * 60 * 1000;
+          })
+        : [],
+    [state.stays, state.settings.warn5MinBefore, preAlertLeadMinutes, nowMs]
+  );
+
   const unacknowledgedOverdue = useMemo(
     () =>
       overdueStays.filter((s) => {
@@ -725,30 +713,51 @@ export function RoomBoardApp() {
       const endMs = new Date(stay.endsAt).getTime();
       const remainingMs = endMs - nowMs;
 
-      // 5-minute gentle reminder
+      // Configurable pre-expiry client reminder (default 10 min before end)
       if (
         warn5MinBefore &&
         remainingMs > 0 &&
-        remainingMs <= 5 * 60 * 1000 &&
+        remainingMs <= preAlertLeadMinutes * 60 * 1000 &&
         !stay.preAlertPlayed &&
         !preAlertedRef.current.has(stay.id)
       ) {
         preAlertedRef.current.add(stay.id);
+        const minsLeft = Math.max(1, Math.ceil(remainingMs / 60000));
         if (soundEnabled) playGentleReminder(alarmVolume);
-        pushToast(`Chambre ${stay.roomNumber} : moins de 5 minutes restantes.`, 'warn');
+        pushToast(
+          `Chambre ${stay.roomNumber} : ${minsLeft} min restantes — prêt pour rappel WhatsApp.`,
+          'warn'
+        );
         if (
           browserPushEnabled &&
           typeof window !== 'undefined' &&
           'Notification' in window &&
           Notification.permission === 'granted'
         ) {
+          const title = `Chambre ${stay.roomNumber} — ${minsLeft} min restantes`;
+          const body = `Fin prévue à ${formatTimeShort(stay.endsAt)}. Ouvrez l’app pour envoyer le rappel WhatsApp.`;
           try {
-            new Notification(`Chambre ${stay.roomNumber} — 5 min restantes`, {
-              body: `Fin prévue à ${formatTimeShort(stay.endsAt)}.`,
+            const notif = new Notification(title, {
+              body,
               icon: '/pwa-192x192.png',
+              tag: `pre-${stay.id}`,
             });
+            notif.onclick = () => {
+              window.focus();
+              notif.close();
+            };
           } catch {
-            // Silent ignore on restricted iframe contexts
+            if ('serviceWorker' in navigator) {
+              navigator.serviceWorker.ready
+                .then((reg) =>
+                  reg.showNotification(title, {
+                    body,
+                    icon: '/pwa-192x192.png',
+                    tag: `pre-${stay.id}`,
+                  })
+                )
+                .catch(() => {});
+            }
           }
         }
       }
@@ -1341,30 +1350,105 @@ export function RoomBoardApp() {
     pushToast('Alarme arrêtée.');
   };
 
-  const handleMarkExtensionPaid = (req: GuestExtensionRequest) => {
-    const targetStay = state.stays.find((s) => s.id === req.stayId);
-    if (targetStay) {
-      const prevPaid = getBalanceBreakdown(targetStay.amount, targetStay.depositAmount).paid;
-      const nextDeposit = Math.min(targetStay.amount, prevPaid + Math.max(0, req.extraAmount));
-      const updatedStay: ActiveStay = { ...targetStay, depositAmount: nextDeposit };
-      setState((prev) => ({
-        ...prev,
-        stays: prev.stays.map((s) => (s.id === targetStay.id ? updatedStay : s)),
-        auditLog: withAudit(
-          prev,
-          'sejour',
-          'Supplément QR encaissé',
-          `Ch. ${targetStay.roomNumber}`,
-          `${req.durationLabel} · +${formatFCFA(req.extraAmount)}`
-        ),
-      }));
-      if (activeHotelId) {
-        const room = state.rooms.find((r) => r.id === targetStay.roomId);
-        publishPublicStayPass(activeHotelId, updatedStay, state.settings, room, 'en_cours');
-      }
-      pushToast(`Chambre ${targetStay.roomNumber} : supplément ${formatFCFA(req.extraAmount)} encaissé.`);
+  const handleApproveExtension = (req: GuestExtensionRequest, paidNow: boolean) => {
+    const targetStay =
+      state.stays.find((s) => s.id === req.stayId) ||
+      state.stays.find((s) => s.guestToken && s.guestToken === req.passId);
+    if (!targetStay) {
+      if (activeHotelId) void deleteGuestExtensionRequest(activeHotelId, req.id);
+      setPendingExtRequests((prev) => prev.filter((a) => a.id !== req.id));
+      pushToast('Ce séjour est déjà terminé ou introuvable.', 'warn');
+      return;
     }
-    setGuestExtAlerts((prev) => prev.filter((a) => a.id !== req.id));
+
+    const baseMs = Math.max(Date.now(), new Date(targetStay.endsAt).getTime());
+    const nextEnd = new Date(baseMs + req.addMinutes * 60 * 1000).toISOString();
+    const safeExtra = Math.max(0, Math.round(req.extraAmount));
+    const prevPaid = getBalanceBreakdown(targetStay.amount, targetStay.depositAmount).paid;
+    const nextAmount = targetStay.amount + safeExtra;
+    const nextDeposit = paidNow ? prevPaid + safeExtra : prevPaid;
+
+    const updatedStay: ActiveStay = {
+      ...targetStay,
+      durationMinutes: targetStay.durationMinutes + req.addMinutes,
+      durationLabel: `${targetStay.durationLabel} ${req.durationLabel}`,
+      endsAt: nextEnd,
+      amount: nextAmount,
+      depositAmount: nextDeposit,
+      extensionsCount: (targetStay.extensionsCount || 0) + 1,
+      alertDismissed: false,
+      preAlertPlayed: false,
+      snoozedUntil: undefined,
+      lastGuestExtensionAt: new Date().toISOString(),
+      lastGuestExtensionLabel: req.durationLabel,
+      lastGuestExtensionAmount: safeExtra,
+    };
+
+    lastAlarmRef.current.delete(targetStay.id);
+    preAlertedRef.current.delete(targetStay.id);
+
+    setState((prev) => ({
+      ...prev,
+      stays: prev.stays.map((s) => (s.id === targetStay.id ? updatedStay : s)),
+      auditLog: withAudit(
+        prev,
+        'sejour',
+        paidNow ? 'Prolongation QR validée et encaissée' : 'Prolongation QR validée (à régler)',
+        `Ch. ${targetStay.roomNumber}`,
+        `${req.durationLabel} · +${formatFCFA(safeExtra)}`
+      ),
+    }));
+
+    if (activeHotelId) {
+      const targetRoom = state.rooms.find((r) => r.id === targetStay.roomId);
+      publishPublicStayPass(activeHotelId, updatedStay, state.settings, targetRoom, 'en_cours');
+      void deleteGuestExtensionRequest(activeHotelId, req.id);
+    }
+    setPendingExtRequests((prev) => prev.filter((a) => a.id !== req.id));
+    pushToast(
+      paidNow
+        ? `Ch. ${targetStay.roomNumber} prolongée (${req.durationLabel}) et encaissée (+${formatFCFA(safeExtra)}).`
+        : `Ch. ${targetStay.roomNumber} prolongée (${req.durationLabel}) — ${formatFCFA(safeExtra)} ajouté à la facture.`
+    );
+  };
+
+  const handleRejectExtension = (req: GuestExtensionRequest) => {
+    const targetStay =
+      state.stays.find((s) => s.id === req.stayId) ||
+      state.stays.find((s) => s.guestToken && s.guestToken === req.passId);
+    if (targetStay && activeHotelId) {
+      const targetRoom = state.rooms.find((r) => r.id === targetStay.roomId);
+      const rejectedSnapshot: ActiveStay = {
+        ...targetStay,
+        lastGuestExtensionAt: new Date().toISOString(),
+        lastGuestExtensionLabel: 'Refusée',
+        lastGuestExtensionAmount: 0,
+      };
+      publishPublicStayPass(activeHotelId, rejectedSnapshot, state.settings, targetRoom, 'en_cours');
+    }
+    if (activeHotelId) {
+      void deleteGuestExtensionRequest(activeHotelId, req.id);
+    }
+    setState((prev) => ({
+      ...prev,
+      auditLog: withAudit(
+        prev,
+        'sejour',
+        'Prolongation QR refusée',
+        `Ch. ${req.roomNumber}`,
+        `${req.durationLabel} · ${formatFCFA(req.extraAmount)}`
+      ),
+    }));
+    setPendingExtRequests((prev) => prev.filter((a) => a.id !== req.id));
+    pushToast(`Demande de prolongation Ch. ${req.roomNumber} refusée.`, 'warn');
+  };
+
+  const handleDismissPreAlert = (stayId: string) => {
+    preAlertedRef.current.add(stayId);
+    setState((prev) => ({
+      ...prev,
+      stays: prev.stays.map((s) => (s.id === stayId ? { ...s, preAlertPlayed: true } : s)),
+    }));
   };
 
   const handleAssignCleaning = (room: SimpleRoom, staffName: string) => {
@@ -2079,29 +2163,43 @@ export function RoomBoardApp() {
           <OfflineBadge />
           <InstallAppMobileBar />
 
-        {/* Global guest QR time-extension alert banner (visible on all tabs) */}
-        {guestExtAlerts.length > 0 && (
+        {/* Global pending guest QR extension approval banner (visible on all tabs) */}
+        {pendingExtRequests.length > 0 && (
           <div className="mb-4 space-y-2 no-print">
-            {guestExtAlerts.map((req) => (
+            {pendingExtRequests.map((req) => (
               <div
                 key={req.id}
-                className="bg-[#FFFBEB] border border-[#FCD34D] rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-xs"
+                className="bg-[#FFFBEB] border-2 border-[#F59E0B] rounded-xl px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 shadow-xs"
               >
                 <div className="flex items-center gap-2.5 text-[#92400E] min-w-0">
                   <Clock className="w-4 h-4 shrink-0 text-[#D97706]" />
                   <p className="text-xs sm:text-sm font-semibold">
-                    Ajout de temps client (QR) — Ch. {req.roomNumber} :{' '}
+                    Demande client (QR) — Ch. {req.roomNumber} :{' '}
                     <span className="font-mono">{req.durationLabel}</span> (+
-                    {formatFCFA(req.extraAmount)} à facturer)
+                    {formatFCFA(req.extraAmount)}) · En attente de validation
                   </p>
                 </div>
-                <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => handleMarkExtensionPaid(req)}
+                    onClick={() => handleApproveExtension(req, true)}
                     className="h-8 px-3 rounded-lg bg-[#059669] text-white text-xs font-semibold hover:bg-[#047857] whitespace-nowrap"
                   >
-                    Encaisser
+                    Accepter & Encaisser
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleApproveExtension(req, false)}
+                    className="h-8 px-3 rounded-lg bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] whitespace-nowrap"
+                  >
+                    Accepter (à régler)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRejectExtension(req)}
+                    className="h-8 px-3 rounded-lg border border-[#FCA5A5] bg-white text-xs font-semibold text-[#DC2626] hover:bg-[#FEF2F2] whitespace-nowrap"
+                  >
+                    Refuser
                   </button>
                   <button
                     type="button"
@@ -2110,21 +2208,89 @@ export function RoomBoardApp() {
                       if (target) setStayToEdit(target);
                       setTab('rooms');
                     }}
-                    className="h-8 px-3 rounded-lg border border-[#F59E0B] bg-white text-xs font-semibold text-[#92400E] hover:bg-[#FEF3C7] whitespace-nowrap"
+                    className="h-8 px-2.5 rounded-lg border border-[#F59E0B] bg-white text-xs font-semibold text-[#92400E] hover:bg-[#FEF3C7] whitespace-nowrap"
                   >
                     Voir
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setGuestExtAlerts((prev) => prev.filter((x) => x.id !== req.id))}
-                    aria-label="Fermer"
-                    className="w-8 h-8 rounded-lg flex items-center justify-center text-[#92400E] hover:bg-[#FEF3C7]"
-                  >
-                    <X className="w-4 h-4" />
                   </button>
                 </div>
               </div>
             ))}
+          </div>
+        )}
+
+        {/* Global pre-expiry client reminder banner with 1-tap pre-filled WhatsApp message */}
+        {preAlertStays.length > 0 && (
+          <div className="mb-4 space-y-2 no-print">
+            {preAlertStays.map((stay) => {
+              const room = state.rooms.find((r) => r.id === stay.roomId);
+              const minsLeft = Math.max(
+                1,
+                Math.ceil((new Date(stay.endsAt).getTime() - nowMs) / 60000)
+              );
+              const hasPhone = Boolean(
+                stay.guestPhone && stay.guestPhone.replace(/\D/g, '').length >= 6
+              );
+              const guestPassUrl = stay.guestToken
+                ? buildGuestStayUrl({
+                    hotelId: activeHotelId || '',
+                    stay,
+                    room,
+                    hotelName: state.settings.hotelName,
+                    hotelPhone: state.settings.hotelPhone,
+                  })
+                : undefined;
+              const reminderMsg = buildReminderWhatsAppMessage({
+                hotelName: state.settings.hotelName,
+                stay,
+                minutesLeft: minsLeft,
+                endTimeLabel: formatTimeShort(stay.endsAt),
+                guestPassUrl,
+              });
+              return (
+                <div
+                  key={`pre-${stay.id}`}
+                  className="bg-[#FFF7ED] border border-[#FDBA74] rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-xs"
+                >
+                  <div className="flex items-center gap-2.5 text-[#9A3412] min-w-0">
+                    <BellRing className="w-4 h-4 shrink-0 text-[#EA580C]" />
+                    <p className="text-xs sm:text-sm font-semibold">
+                      Bientôt fini — Ch. {stay.roomNumber} :{' '}
+                      <span className="font-mono">{minsLeft} min</span> restantes (fin{' '}
+                      {formatTimeShort(stay.endsAt)})
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {hasPhone && stay.guestPhone && (
+                      <a
+                        href={buildWhatsAppHref(stay.guestPhone, reminderMsg)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => handleDismissPreAlert(stay.id)}
+                        className="h-8 px-3 rounded-lg bg-[#16A34A] text-white text-xs font-semibold hover:bg-[#15803D] inline-flex items-center gap-1.5 whitespace-nowrap"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>Rappel WhatsApp</span>
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleExtendStay(stay, 60)}
+                      className="h-8 px-2.5 rounded-lg border border-[#FDBA74] bg-white text-xs font-semibold text-[#9A3412] hover:bg-[#FFEDD5] whitespace-nowrap"
+                    >
+                      +1 h
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDismissPreAlert(stay.id)}
+                      aria-label="Masquer le rappel"
+                      className="w-8 h-8 rounded-lg flex items-center justify-center text-[#9A3412] hover:bg-[#FFEDD5]"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -2537,7 +2703,10 @@ export function RoomBoardApp() {
                   const isSnoozed = Boolean(
                     stay && isOverdue && stay.snoozedUntil && stay.snoozedUntil > nowMs
                   );
-                  const isSoon = Boolean(stay && !isOverdue && remainingMs <= 5 * 60 * 1000);
+                  const isSoon = Boolean(
+                    stay && !isOverdue && remainingMs <= preAlertLeadMinutes * 60 * 1000
+                  );
+                  const minutesLeft = stay ? Math.ceil(remainingMs / 60000) : 0;
                   const totalDurationMs = stay ? Math.max(1000, endMs - startMs) : 1;
                   const progressPct = stay
                     ? Math.min(100, Math.max(0, ((nowMs - startMs) / totalDurationMs) * 100))
@@ -2545,11 +2714,24 @@ export function RoomBoardApp() {
                   const hasPhone = Boolean(
                     stay?.guestPhone && stay.guestPhone.replace(/\D/g, '').length >= 6
                   );
+                  const stayGuestUrl =
+                    stay && stay.guestToken
+                      ? buildGuestStayUrl({
+                          hotelId: activeHotelId || '',
+                          stay,
+                          room,
+                          hotelName: state.settings.hotelName,
+                          hotelPhone: state.settings.hotelPhone,
+                        })
+                      : undefined;
                   const waMsg = stay
-                    ? `Bonjour ${stay.guestName !== 'Client de passage' ? stay.guestName : ''}, votre séjour (${stay.durationLabel}) en Chambre ${stay.roomNumber} à ${state.settings.hotelName} se termine à ${formatTimeShort(stay.endsAt)}.`.replace(
-                        ' ,',
-                        ','
-                      )
+                    ? buildReminderWhatsAppMessage({
+                        hotelName: state.settings.hotelName,
+                        stay,
+                        minutesLeft,
+                        endTimeLabel: formatTimeShort(stay.endsAt),
+                        guestPassUrl: stayGuestUrl,
+                      })
                     : '';
 
                   const cardBorder = isOverdue
@@ -2811,6 +2993,27 @@ export function RoomBoardApp() {
                                 />
                               </div>
                             </div>
+
+                            {/* Highlighted pre-expiry or overdue WhatsApp reminder CTA */}
+                            {(isSoon || isOverdue) && hasPhone && stay.guestPhone && (
+                              <a
+                                href={buildWhatsAppHref(stay.guestPhone, waMsg)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className={`w-full h-8 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                                  isOverdue
+                                    ? 'bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] hover:bg-[#FEE2E2]'
+                                    : 'bg-[#FFF7ED] border border-[#FDBA74] text-[#C2410C] hover:bg-[#FFEDD5]'
+                                }`}
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                                <span>
+                                  {isOverdue
+                                    ? 'Prévenir sur WhatsApp (échu)'
+                                    : `Rappel WhatsApp (${Math.max(1, minutesLeft)} min)`}
+                                </span>
+                              </a>
+                            )}
 
                             {/* Actions row + edit/extend, printer & optional quick call/WhatsApp */}
                             <div className="flex items-center gap-1.5">

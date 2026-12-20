@@ -269,6 +269,8 @@ export interface SimpleSettings {
   continuousAlarm: boolean;
   browserPushEnabled: boolean;
   warn5MinBefore: boolean;
+  /** Lead time in minutes for pre-expiry reminder & WhatsApp prompt (default 10). */
+  preAlertMinutes?: number;
   pinEnabled: boolean;
   repeatMinutes: number;
   /** Sequential receipt counter (e.g. 1 -> REC-0001). */
@@ -322,6 +324,7 @@ export const DEFAULT_SIMPLE_SETTINGS: SimpleSettings = {
   continuousAlarm: true,
   browserPushEnabled: true,
   warn5MinBefore: true,
+  preAlertMinutes: 10,
   pinEnabled: true,
   repeatMinutes: 2,
   nextReceiptSeq: 1,
@@ -599,6 +602,10 @@ function hydrateSimpleState(parsed: Partial<SimpleState>): SimpleState {
     wifiPassword: parsed.settings?.wifiPassword ?? '',
     receiptFooterNote:
       parsed.settings?.receiptFooterNote ?? DEFAULT_SIMPLE_SETTINGS.receiptFooterNote,
+    preAlertMinutes:
+      typeof parsed.settings?.preAlertMinutes === 'number' && parsed.settings.preAlertMinutes >= 1
+        ? Math.min(60, Math.round(parsed.settings.preAlertMinutes))
+        : 10,
     nextReceiptSeq:
       typeof parsed.settings?.nextReceiptSeq === 'number' && parsed.settings.nextReceiptSeq >= 1
         ? Math.floor(parsed.settings.nextReceiptSeq)
@@ -1096,4 +1103,25 @@ export function generateGuestToken(): string {
     out += alphabet[bytes[i] % alphabet.length];
   }
   return out;
+}
+
+/** Pre-filled polite French WhatsApp reminder message with optional live QR tracking link. */
+export function buildReminderWhatsAppMessage(params: {
+  hotelName: string;
+  stay: ActiveStay;
+  minutesLeft: number;
+  endTimeLabel: string;
+  guestPassUrl?: string;
+}): string {
+  const hasRealName =
+    params.stay.guestName && params.stay.guestName !== 'Client de passage';
+  const greeting = hasRealName ? `Bonjour ${params.stay.guestName},` : 'Bonjour,';
+  const base =
+    params.minutesLeft <= 0
+      ? `${greeting} votre séjour en Chambre ${params.stay.roomNumber} à ${params.hotelName} est arrivé à échéance à ${params.endTimeLabel}.`
+      : `${greeting} rappel amical : il reste environ ${params.minutesLeft} min avant la fin de votre séjour en Chambre ${params.stay.roomNumber} à ${params.hotelName} (fin à ${params.endTimeLabel}).`;
+  const cta = params.guestPassUrl
+    ? `\n\nPour suivre le temps exact ou demander une prolongation :\n${params.guestPassUrl}`
+    : '\n\nMerci de prévenir la réception si vous souhaitez prolonger.';
+  return `${base}${cta}`;
 }
