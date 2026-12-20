@@ -338,7 +338,7 @@ export function SimpleSettingsView({
           <div className="pt-3 border-t border-[#F1F5F9] space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-semibold text-[#111827]">
-                Lien unique du domaine ({domainHostname || 'actuel'})
+                Espace global partagé (téléphone, ordinateur & AI Studio)
                 <span
                   className={`ml-2 text-[11px] font-medium ${
                     domainMatchesHotel
@@ -349,7 +349,7 @@ export function SimpleSettingsView({
                   }`}
                 >
                   {domainMatchesHotel
-                    ? '· Lié en temps réel'
+                    ? '· Synchronisé partout'
                     : domainBoundHotelId
                     ? '· Lié à un autre espace'
                     : '· Non encore lié'}
@@ -362,19 +362,19 @@ export function SimpleSettingsView({
                   onClick={onBindCurrentDomain}
                   className="h-8 px-3 rounded-lg bg-[#111827] text-white text-[11px] font-semibold hover:bg-[#1F2937] disabled:opacity-50"
                 >
-                  Lier ce domaine à cet hôtel
+                  Définir comme espace global
                 </button>
               )}
             </div>
             <p className="text-[11px] text-[#6B7280]">
-              Tous les appareils qui ouvrent cette adresse se connectent automatiquement aux mêmes données en temps réel.
+              Téléphone, ordinateur, <strong>hotelsk-topaz.vercel.app</strong> et <strong>AI Studio</strong> partagent exactement la même base temps réel dès que vous connectez Google sur l’appareil.
             </p>
             <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
                 readOnly
                 value={domainUrl}
-                aria-label="Adresse unique du domaine"
+                aria-label="Adresse principale de l’application"
                 className="flex-1 h-9 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-xs font-mono text-[#374151]"
               />
               <button
@@ -415,7 +415,7 @@ export function SimpleSettingsView({
               </div>
             )}
             <p className="text-[11px] text-[#6B7280]">
-              Domaine externe (Vercel) : pensez à ajouter <strong>{domainHostname}</strong> dans Firebase Console → Authentication → Settings → Domaines autorisés.
+              Sur un domaine externe comme <strong>{domainHostname}</strong>, vérifiez qu’il est bien ajouté dans Firebase Console → Authentication → Settings → Domaines autorisés.
             </p>
           </div>
         )}

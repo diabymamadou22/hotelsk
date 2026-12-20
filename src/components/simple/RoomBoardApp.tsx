@@ -34,6 +34,7 @@ import {
 } from '../../lib/alarmSound';
 import {
   DomainBinding,
+  GLOBAL_WORKSPACE_KEY,
   GuestExtensionRequest,
   HotelMember,
   SyncCollectionName,
@@ -58,6 +59,7 @@ import {
   subscribeIncomingExtensionRequests,
   subscribeIncomingPublicRequests,
   subscribeMyMembership,
+  subscribePublicHotelCatalog,
   updateHotelMemberRole,
 } from '../../lib/cloudSync';
 import {
@@ -214,6 +216,7 @@ export function RoomBoardApp() {
   const [cloudUserVerified, setCloudUserVerified] = useState<boolean>(false);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [cloudLiveActive, setCloudLiveActive] = useState(false);
+  const [publicLiveRoomsActive, setPublicLiveRoomsActive] = useState(false);
   const [cloudMembers, setCloudMembers] = useState<HotelMember[]>([]);
   const [myMembership, setMyMembership] = useState<HotelMember | null | 'loading' | 'unavailable'>(
     null
@@ -498,18 +501,72 @@ export function RoomBoardApp() {
     return () => unsub();
   }, [isJoiningSharedHotel, cloudUserUid, targetSharedHotelId]);
 
-  // Auto-bind this domain to the admin's workspace when the domain is unbound so every
-  // other device opening the same domain automatically converges on this exact hotel.
+  // Immediate zero-click live room board sync (read-only non-PII catalog) so phone,
+  // computer, and AI Studio display the exact same live room statuses & rates on open,
+  // even before the device completes its one-time Google sign-in.
+  useEffect(() => {
+    if (publicView || isGuestTrackingView || activeHotelId || !targetSharedHotelId) {
+      setPublicLiveRoomsActive(false);
+      return;
+    }
+    const unsub = subscribePublicHotelCatalog(targetSharedHotelId, {
+      onHotelMeta: (meta) => {
+        setState((prev) => ({
+          ...prev,
+          settings: {
+            ...prev.settings,
+            hotelName: meta.hotelName || prev.settings.hotelName,
+            hotelPhone: meta.hotelPhone || prev.settings.hotelPhone,
+            hotelAddress: meta.hotelAddress || prev.settings.hotelAddress,
+            cloudHotelId: meta.hotelId,
+          },
+        }));
+      },
+      onRooms: (pubRooms) => {
+        if (pubRooms.length === 0) return;
+        setPublicLiveRoomsActive(true);
+        setState((prev) => {
+          const existingById = new Map(prev.rooms.map((r) => [r.id, r]));
+          const merged = pubRooms.map((pr) => {
+            const existing = existingById.get(pr.id);
+            if (!existing) return pr;
+            return {
+              ...pr,
+              imageUrl: isCustomImageRef(existing.imageUrl) ? existing.imageUrl : pr.imageUrl,
+              ...(existing.notes ? { notes: existing.notes } : {}),
+              ...(existing.cleaningAssignedTo
+                ? { cleaningAssignedTo: existing.cleaningAssignedTo }
+                : {}),
+              ...(existing.cleaningStartedAt
+                ? { cleaningStartedAt: existing.cleaningStartedAt }
+                : {}),
+              ...(existing.cleaningTargetMinutes
+                ? { cleaningTargetMinutes: existing.cleaningTargetMinutes }
+                : {}),
+            };
+          });
+          return { ...prev, rooms: merged };
+        });
+      },
+    });
+    return () => unsub();
+  }, [publicView, isGuestTrackingView, activeHotelId, targetSharedHotelId]);
+
+  // Auto-bind the single global workspace key (`domains/primary`) so phone,
+  // computer, Vercel, and AI Studio all converge on the exact same live hotel.
   const autoBindAttemptedRef = useRef<string | null>(null);
   useEffect(() => {
     if (!activeHotelId || !cloudLiveActive || !isCloudBootstrapAdmin) return;
-    if (domainBindingState !== 'missing' || domainBinding) return;
+    const isUnboundPrimary =
+      domainKey === GLOBAL_WORKSPACE_KEY &&
+      (!domainBinding || domainBinding.domainKey !== GLOBAL_WORKSPACE_KEY);
+    if (!isUnboundPrimary && (domainBindingState !== 'missing' || domainBinding)) return;
     const attemptKey = `${domainKey}:${activeHotelId}`;
     if (autoBindAttemptedRef.current === attemptKey) return;
     autoBindAttemptedRef.current = attemptKey;
     bindDomainToHotel({
       domainKey,
-      hostname: domainHostname || 'localhost',
+      hostname: domainHostname || 'hotelsk-topaz.vercel.app',
       hotelId: activeHotelId,
       hotelName: stateRef.current.settings.hotelName,
     }).catch(() => {
@@ -775,6 +832,7 @@ export function RoomBoardApp() {
   }, [activeHotelId, cloudIsOwner, pushToast]);
 
   // Debounced diff-based auto-push (1s) so every local change syncs live with zero write loops
+  const autoPushErrorShownRef = useRef(false);
   useEffect(() => {
     if (!activeHotelId || !cloudLiveActive || !liveReadyRef.current || !syncCacheRef.current) {
       return;
@@ -784,9 +842,19 @@ export function RoomBoardApp() {
       if (!liveReadyRef.current || syncCacheRef.current !== cache) return;
       pushHotelWorkspaceDiff(activeHotelId, stateRef.current, cache, {
         isManager: cloudCanManage,
-      }).catch(() => {
-        // Silent retry on next state change or reconnect
-      });
+      })
+        .then(() => {
+          autoPushErrorShownRef.current = false;
+        })
+        .catch(() => {
+          if (!autoPushErrorShownRef.current) {
+            autoPushErrorShownRef.current = true;
+            pushToast(
+              'Échec d’envoi temps réel vers le cloud. Vérifiez votre connexion ou les règles Firebase.',
+              'warn'
+            );
+          }
+        });
     }, 1000);
     return () => window.clearTimeout(timer);
   }, [
@@ -2098,16 +2166,16 @@ export function RoomBoardApp() {
     try {
       await bindDomainToHotel({
         domainKey,
-        hostname: domainHostname || 'localhost',
+        hostname: domainHostname || 'hotelsk-topaz.vercel.app',
         hotelId: activeHotelId,
         hotelName: state.settings.hotelName,
       });
       pushToast(
-        `Domaine ${domainHostname || 'actuel'} lié en temps réel à cet hôtel.`
+        'Espace global activé : téléphone, ordinateur et AI Studio voient désormais les mêmes données.'
       );
     } catch {
       pushToast(
-        'Liaison du domaine réservée au compte administrateur.',
+        'Liaison de l’espace global réservée au compte administrateur.',
         'err'
       );
     } finally {
@@ -2160,6 +2228,17 @@ export function RoomBoardApp() {
     setCloudSyncing(true);
     try {
       await pushHotelWorkspace(activeHotelId, state);
+      if (
+        isCloudBootstrapAdmin &&
+        (!domainBinding || domainBinding.domainKey !== GLOBAL_WORKSPACE_KEY)
+      ) {
+        await bindDomainToHotel({
+          domainKey: GLOBAL_WORKSPACE_KEY,
+          hostname: domainHostname || 'hotelsk-topaz.vercel.app',
+          hotelId: activeHotelId,
+          hotelName: state.settings.hotelName,
+        }).catch(() => {});
+      }
       setState((prev) => ({
         ...prev,
         settings: {
@@ -2168,7 +2247,7 @@ export function RoomBoardApp() {
           cloudLastSyncAt: new Date().toISOString(),
         },
       }));
-      pushToast('Données et page publique publiées en ligne.');
+      pushToast('Données publiées en ligne pour tous vos appareils.');
     } catch {
       pushToast(
         'Envoi refusé. Vérifiez que les règles Firebase (firestore.rules) sont bien déployées.',
@@ -2548,52 +2627,55 @@ export function RoomBoardApp() {
           </div>
         )}
 
+        {/* Global live multi-device sync bar — visible on every tab until live sync is active */}
+        {!publicView && !cloudLiveActive && (
+          <div className="mb-2.5 bg-[#EFF6FF] border border-[#BFDBFE] rounded-lg px-3 py-2 flex items-center justify-between gap-2 no-print">
+            <div className="flex items-center gap-2 text-[#1E40AF] min-w-0">
+              <Cloud className="w-4 h-4 shrink-0 text-[#2563EB]" />
+              <p className="text-xs font-medium truncate">
+                {!cloudUserUid
+                  ? publicLiveRoomsActive
+                    ? 'Chambres en direct — connectez Google une fois pour synchroniser aussi séjours, paiements et modifications.'
+                    : targetSharedHotelId
+                    ? 'Espace partagé détecté — connectez Google une fois pour la synchro automatique complète.'
+                    : 'Mode local — connectez Google une fois pour synchroniser téléphone, ordinateur et AI Studio automatiquement.'
+                  : waitingForDomainCheck
+                  ? 'Connexion automatique à l’espace partagé…'
+                  : myMembership === 'loading'
+                  ? 'Vérification de l’accès à l’espace partagé…'
+                  : myMembership === 'unavailable'
+                  ? 'Utilisez le compte Google principal ou vérifiez les règles Firestore.'
+                  : myMembership && myMembership.role === 'pending'
+                  ? 'En attente d’autorisation du gérant (Réglages).'
+                  : targetSharedHotelId && isJoiningSharedHotel && myMembership === null
+                  ? 'Demandez l’accès pour activer la synchro automatique complète sur cet appareil.'
+                  : 'Synchronisation temps réel en cours…'}
+              </p>
+            </div>
+            {!cloudUserUid ? (
+              <button
+                type="button"
+                disabled={cloudSyncing}
+                onClick={handleCloudSignIn}
+                className="h-7 px-3 rounded-md bg-[#2563EB] text-white text-[11px] font-semibold hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 disabled:opacity-50"
+              >
+                Connecter
+              </button>
+            ) : isJoiningSharedHotel && myMembership === null ? (
+              <button
+                type="button"
+                disabled={cloudSyncing}
+                onClick={handleRequestSharedAccess}
+                className="h-7 px-3 rounded-md bg-[#2563EB] text-white text-[11px] font-semibold hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 disabled:opacity-50"
+              >
+                Demander
+              </button>
+            ) : null}
+          </div>
+        )}
+
         {tab === 'rooms' && (
           <div className="space-y-2.5">
-            {/* Compact live multi-device sync bar — hidden once live sync is active */}
-            {!publicView && !cloudLiveActive && (
-              <div className="bg-[#EFF6FF] border border-[#BFDBFE] rounded-lg px-3 py-1.5 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-[#1E40AF] min-w-0">
-                  <Cloud className="w-3.5 h-3.5 shrink-0 text-[#2563EB]" />
-                  <p className="text-xs font-medium truncate">
-                    {!cloudUserUid
-                      ? targetSharedHotelId
-                        ? `Domaine ${domainHostname || 'actuel'} lié — connectez Google pour synchroniser en direct.`
-                        : `Mode local — connectez Google pour synchroniser tous les appareils sur ${domainHostname || 'ce domaine'}.`
-                      : waitingForDomainCheck
-                      ? 'Recherche de l’espace partagé du domaine…'
-                      : myMembership === 'loading'
-                      ? 'Connexion à l’hôtel partagé…'
-                      : myMembership === 'unavailable'
-                      ? 'Utilisez le compte Google principal (ou publiez firestore.rules).'
-                      : myMembership && myMembership.role === 'pending'
-                      ? 'En attente d’autorisation du gérant (Réglages).'
-                      : targetSharedHotelId && isJoiningSharedHotel && myMembership === null
-                      ? `Demandez l’accès pour synchroniser cet appareil sur ${domainHostname || 'ce domaine'}.`
-                      : 'Synchronisation temps réel en cours…'}
-                  </p>
-                </div>
-                {!cloudUserUid ? (
-                  <button
-                    type="button"
-                    disabled={cloudSyncing}
-                    onClick={handleCloudSignIn}
-                    className="h-7 px-2.5 rounded-md bg-[#2563EB] text-white text-[11px] font-semibold hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 disabled:opacity-50"
-                  >
-                    Connecter
-                  </button>
-                ) : isJoiningSharedHotel && myMembership === null ? (
-                  <button
-                    type="button"
-                    disabled={cloudSyncing}
-                    onClick={handleRequestSharedAccess}
-                    className="h-7 px-2.5 rounded-md bg-[#2563EB] text-white text-[11px] font-semibold hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 disabled:opacity-50"
-                  >
-                    Demander
-                  </button>
-                ) : null}
-              </div>
-            )}
 
             {/* Overdue banner */}
             {overdueStays.length > 0 && (

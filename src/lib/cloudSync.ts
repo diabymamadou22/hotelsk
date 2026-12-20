@@ -104,12 +104,26 @@ function sanitizePublicImageUrl(url?: string): string {
   return BRAND_IMAGES.chambreAmbre;
 }
 
-function cleanMap<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(obj)) {
-    if (v !== undefined) out[k] = v;
+function cleanDeep<T>(value: T): T {
+  if (value === null || typeof value !== 'object') {
+    return value;
   }
-  return out;
+  if (Array.isArray(value)) {
+    return value
+      .filter((v) => v !== undefined)
+      .map((v) => cleanDeep(v)) as unknown as T;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (v !== undefined) {
+      out[k] = cleanDeep(v);
+    }
+  }
+  return out as T;
+}
+
+function cleanMap<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
+  return cleanDeep(obj) as Record<string, unknown>;
 }
 
 function stableJson(value: unknown): string {
@@ -177,24 +191,36 @@ export interface DomainBinding {
   hotelName?: string;
 }
 
+/**
+ * Single global Firestore binding key shared across EVERY environment
+ * (phone, computer, Vercel `hotelsk-topaz.vercel.app`, AI Studio dev & shared).
+ * This guarantees all devices open the exact same live workspace.
+ */
+export const GLOBAL_WORKSPACE_KEY = 'primary';
+
 export function getCurrentDomainHostname(): string {
   if (typeof window === 'undefined') return '';
   return (window.location.hostname || '').trim().toLowerCase().replace(/^www\./, '');
 }
 
-export function getCurrentDomainKey(): string {
+export function getLegacyDomainKey(): string {
   if (typeof window === 'undefined') return 'domain-default';
-  const envOverride = (import.meta as { env?: Record<string, string | undefined> }).env
-    ?.VITE_HOTEL_DOMAIN_KEY;
-  const raw = (envOverride || getCurrentDomainHostname() || 'localhost')
-    .trim()
-    .toLowerCase()
-    .replace(/^www\./, '');
+  const raw = (getCurrentDomainHostname() || 'localhost').replace(/^www\./, '');
   const normalized = raw
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 100);
   return `domain-${normalized || 'default'}`;
+}
+
+export function getCurrentDomainKey(): string {
+  if (typeof window === 'undefined') return GLOBAL_WORKSPACE_KEY;
+  const envOverride = (import.meta as { env?: Record<string, string | undefined> }).env
+    ?.VITE_HOTEL_DOMAIN_KEY;
+  if (envOverride && envOverride.trim()) {
+    return sanitizeId(envOverride.trim()) || GLOBAL_WORKSPACE_KEY;
+  }
+  return GLOBAL_WORKSPACE_KEY;
 }
 
 export function buildDomainUrl(): string {
@@ -208,9 +234,9 @@ export function buildHotelShareUrl(hotelId: string): string {
 }
 
 /**
- * Real-time subscription to the canonical hotel workspace bound to the current
- * domain (e.g. `domain-hotelsk-topaz-vercel-app`). Uses includeMetadataChanges
- * so callers can tell when the server has definitively answered.
+ * Real-time subscription to the single global workspace binding (`domains/primary`).
+ * If `domains/primary` does not yet exist on the server, performs a one-time check
+ * for a legacy per-domain doc (`domain-<hostname>`) so prior bindings carry over.
  */
 export function subscribeDomainBinding(
   domainKey: string,
@@ -222,36 +248,68 @@ export function subscribeDomainBinding(
     onUpdate(null, { fromCache: false, hasPendingWrites: false });
     return () => {};
   }
+  let cancelled = false;
+  let legacyChecked = false;
   return onSnapshot(
     doc(db, 'domains', safeKey),
     { includeMetadataChanges: true },
     (snap) => {
+      if (cancelled) return;
       const meta: SnapshotMeta = {
         fromCache: snap.metadata.fromCache,
         hasPendingWrites: snap.metadata.hasPendingWrites,
       };
-      if (!snap.exists()) {
-        onUpdate(null, meta);
-        return;
+      if (snap.exists()) {
+        const d = snap.data();
+        const hotelId = sanitizeId(String(d.hotelId || ''));
+        if (hotelId) {
+          onUpdate(
+            {
+              domainKey: String(d.domainKey || safeKey),
+              hostname: String(d.hostname || getCurrentDomainHostname() || safeKey),
+              hotelId,
+              ...(d.hotelName ? { hotelName: String(d.hotelName) } : {}),
+            },
+            meta
+          );
+          return;
+        }
       }
-      const d = snap.data();
-      const hotelId = sanitizeId(String(d.hotelId || ''));
-      if (!hotelId) {
-        onUpdate(null, meta);
-        return;
+      if (!meta.fromCache && safeKey === GLOBAL_WORKSPACE_KEY && !legacyChecked) {
+        legacyChecked = true;
+        const legacyKey = sanitizeId(getLegacyDomainKey());
+        if (legacyKey && legacyKey !== safeKey) {
+          getDoc(doc(db, 'domains', legacyKey))
+            .then((legacySnap) => {
+              if (cancelled) return;
+              if (legacySnap.exists()) {
+                const d = legacySnap.data();
+                const hotelId = sanitizeId(String(d.hotelId || ''));
+                if (hotelId) {
+                  onUpdate(
+                    {
+                      domainKey: String(d.domainKey || legacyKey),
+                      hostname: String(d.hostname || getCurrentDomainHostname() || legacyKey),
+                      hotelId,
+                      ...(d.hotelName ? { hotelName: String(d.hotelName) } : {}),
+                    },
+                    { fromCache: false, hasPendingWrites: false }
+                  );
+                  return;
+                }
+              }
+              onUpdate(null, meta);
+            })
+            .catch(() => {
+              if (!cancelled) onUpdate(null, meta);
+            });
+          return;
+        }
       }
-      onUpdate(
-        {
-          domainKey: String(d.domainKey || safeKey),
-          hostname: String(d.hostname || getCurrentDomainHostname() || safeKey),
-          hotelId,
-          ...(d.hotelName ? { hotelName: String(d.hotelName) } : {}),
-        },
-        meta
-      );
+      onUpdate(null, meta);
     },
     (error) => {
-      onError?.(error);
+      if (!cancelled) onError?.(error);
     }
   );
 }
@@ -916,6 +974,96 @@ export interface PublicHotelData {
   hotelPhone: string;
   hotelAddress: string;
   rooms: SimpleRoom[];
+}
+
+/**
+ * Real-time read-only subscription to the non-PII public hotel catalog
+ * (`publicHotels/{hotelId}` and `publicHotels/{hotelId}/rooms`).
+ * Allows phone, computer, and AI Studio to immediately display identical live
+ * room statuses and rates automatically on open — even before Google sign-in.
+ */
+export function subscribePublicHotelCatalog(
+  hotelId: string,
+  callbacks: {
+    onHotelMeta?: (meta: {
+      hotelId: string;
+      hotelName: string;
+      hotelPhone: string;
+      hotelAddress: string;
+    }) => void;
+    onRooms?: (rooms: SimpleRoom[]) => void;
+  }
+): () => void {
+  const safeId = sanitizeId(hotelId);
+  if (!safeId) return () => {};
+  const unsubs: Array<() => void> = [];
+
+  if (callbacks.onHotelMeta) {
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'publicHotels', safeId),
+        (snap) => {
+          if (!snap.exists()) return;
+          const h = snap.data();
+          callbacks.onHotelMeta?.({
+            hotelId: safeId,
+            hotelName: String(h.hotelName || 'HOTEL ESCAL'),
+            hotelPhone: String(h.hotelPhone || ''),
+            hotelAddress: String(h.hotelAddress || ''),
+          });
+        },
+        () => {
+          // Ignore gracefully if not yet published
+        }
+      )
+    );
+  }
+
+  if (callbacks.onRooms) {
+    unsubs.push(
+      onSnapshot(
+        query(
+          collection(db, 'publicHotels', safeId, 'rooms'),
+          where('hotelId', '==', safeId),
+          limit(100)
+        ),
+        (snap) => {
+          const rooms: SimpleRoom[] = snap.docs
+            .map((d) => {
+              const data = d.data();
+              return {
+                id: String(data.id || d.id),
+                number: String(data.number || ''),
+                name: String(data.name || ''),
+                category: (['Standard', 'Supérieure', 'Exécutive', 'Suite'].includes(data.category)
+                  ? data.category
+                  : 'Standard') as SimpleRoom['category'],
+                imageUrl: String(data.imageUrl || BRAND_IMAGES.chambreAmbre),
+                rate1h: Number(data.rate1h) || 0,
+                rate2h: Number(data.rate2h) || 0,
+                rate3h: Number(data.rate3h) || 0,
+                rate6h: Number(data.rate6h) || 0,
+                rateNight: Number(data.rateNight) || 0,
+                status: (['libre', 'occupee', 'a_nettoyer', 'maintenance'].includes(data.status)
+                  ? data.status
+                  : 'libre') as SimpleRoom['status'],
+              };
+            })
+            .sort((a, b) => a.number.localeCompare(b.number, 'fr', { numeric: true }));
+          if (rooms.length > 0) {
+            callbacks.onRooms?.(rooms);
+          }
+        },
+        () => {
+          // Ignore gracefully if not yet published
+        }
+      )
+    );
+  }
+
+  return () => {
+    for (const u of unsubs) u();
+  };
 }
 
 /** Reads the public non-PII hotel catalog for any client phone (no sign-in required). */
