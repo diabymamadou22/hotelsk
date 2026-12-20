@@ -52,7 +52,7 @@ export function TimeUpAlertOverlay({
       aria-modal="true"
       aria-labelledby="time-up-title"
     >
-      <div className="w-full max-w-md bg-white border-2 border-[#DC2626] rounded-3xl shadow-2xl overflow-hidden animate-alert-ring">
+      <div className="w-full max-w-md bg-white border-2 border-[#DC2626] rounded-3xl shadow-2xl overflow-y-auto max-h-[90dvh] app-scroll animate-alert-ring">
         {/* Crisp crimson header */}
         <div className="bg-[#DC2626] text-white px-5 py-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">

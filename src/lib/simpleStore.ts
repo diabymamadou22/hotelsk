@@ -69,6 +69,12 @@ export interface ActiveStay {
   /** Timestamp of the last time the alarm rang (used for repeat reminders). */
   lastAlarmAt?: number;
   extensionsCount?: number;
+  /** Unguessable token encoded in the receipt QR code so the guest can track remaining time. */
+  guestToken?: string;
+  /** Latest self-service extension requested by the guest via receipt QR code. */
+  lastGuestExtensionAt?: string;
+  lastGuestExtensionLabel?: string;
+  lastGuestExtensionAmount?: number;
 }
 
 export interface StayHistoryItem {
@@ -1072,4 +1078,22 @@ export function buildClientDirectory(state: SimpleState): AggregatedClient[] {
   return Array.from(map.values()).sort(
     (a, b) => new Date(b.lastVisitAt).getTime() - new Date(a.lastVisitAt).getTime()
   );
+}
+
+/** Generates a URL-safe unguessable token for a guest stay tracking QR code. */
+export function generateGuestToken(): string {
+  const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  const bytes = new Uint8Array(20);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let out = 'pk_';
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += alphabet[bytes[i] % alphabet.length];
+  }
+  return out;
 }

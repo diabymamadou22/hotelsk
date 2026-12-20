@@ -35,6 +35,19 @@
     color: var(--foreground);
     font-family: var(--font-sans);
     overflow-x: hidden;
+    overscroll-behavior: none;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    min-height: 100dvh;
+    margin: 0;
   }
 
   h1,
@@ -51,10 +64,27 @@
   input,
   textarea {
     outline-color: #2563EB;
+    touch-action: manipulation;
+  }
+
+  button,
+  nav,
+  [role='button'] {
+    -webkit-user-select: none;
+    user-select: none;
   }
 
   .tabular-nums {
     font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Prevent iOS Safari automatic page zoom when focusing inputs smaller than 16px */
+@media (max-width: 767px) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  select,
+  textarea {
+    font-size: 16px;
   }
 }
 
@@ -77,8 +107,26 @@
   background: #94A3B8;
 }
 
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
 .pb-safe {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.pb-safe-modal {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.px-safe {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+.app-scroll {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
 }
 
 @keyframes alert-ring {
@@ -99,11 +147,15 @@
     margin: 4mm;
   }
   html,
-  body {
+  body,
+  #root {
     background: #ffffff !important;
     color: #111111 !important;
     margin: 0 !important;
     padding: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
   }
   .no-print {
     display: none !important;

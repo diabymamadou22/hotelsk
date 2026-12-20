@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
+  BellOff,
   BellRing,
   CalendarClock,
   Check,
   CheckCircle2,
   Clock,
+  Cloud,
   Lock,
   LogOut,
   MessageCircle,
@@ -31,11 +33,26 @@ import {
   unlockAudio,
 } from '../../lib/alarmSound';
 import {
+  GuestExtensionRequest,
+  HotelMember,
+  SyncCollectionName,
+  SyncDiffCache,
+  buildGuestStayUrl,
+  createSyncDiffCache,
+  publishPublicStayPass,
   pullHotelWorkspace,
   pushHotelWorkspace,
+  pushHotelWorkspaceDiff,
+  removeHotelMember,
+  requestHotelAccess,
   signInHotelCloud,
   signOutHotelCloud,
+  subscribeHotelMembers,
+  subscribeHotelWorkspace,
+  subscribeIncomingExtensionRequests,
   subscribeIncomingPublicRequests,
+  subscribeMyMembership,
+  updateHotelMemberRole,
 } from '../../lib/cloudSync';
 import {
   CustomGalleryImage,
@@ -67,6 +84,7 @@ import {
   createAuditEntry,
   formatFneReference,
   formatTimerHMS,
+  generateGuestToken,
   generateReceiptNumber,
   getBalanceBreakdown,
   isSameLocalDay,
@@ -75,6 +93,8 @@ import {
   saveSimpleState,
 } from '../../lib/simpleStore';
 import { CheckInDialog } from './CheckInDialog';
+import { InstallAppMobileBar, OfflineBadge } from './InstallAppBanner';
+import { GuestStayPage } from './GuestStayPage';
 import { PublicBookingPage } from './PublicBookingPage';
 import { RoomEditorModal } from './RoomEditorModal';
 import { SimpleHistoryView } from './SimpleHistoryView';
@@ -128,11 +148,29 @@ interface InlineToast {
   tone: 'ok' | 'err' | 'warn';
 }
 
+const SHARED_TARGET_KEY = 'lecrin_shared_target_hotel_v1';
+
 export function RoomBoardApp() {
   const [state, setState] = useState<SimpleState>(() => loadSimpleState());
   const [cloudHotelIdParam] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
-    return new URLSearchParams(window.location.search).get('h');
+    const fromUrl = new URLSearchParams(window.location.search).get('h');
+    if (fromUrl) {
+      const isPublic = new URLSearchParams(window.location.search).get('reserver') === '1';
+      if (!isPublic) {
+        try {
+          sessionStorage.setItem(SHARED_TARGET_KEY, fromUrl);
+        } catch {
+          // ignore
+        }
+      }
+      return fromUrl;
+    }
+    try {
+      return sessionStorage.getItem(SHARED_TARGET_KEY);
+    } catch {
+      return null;
+    }
   });
   const [publicView, setPublicView] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -146,6 +184,23 @@ export function RoomBoardApp() {
   const [cloudUserUid, setCloudUserUid] = useState<string | null>(null);
   const [cloudUserEmail, setCloudUserEmail] = useState<string | null>(null);
   const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [cloudLiveActive, setCloudLiveActive] = useState(false);
+  const [cloudMembers, setCloudMembers] = useState<HotelMember[]>([]);
+  const [myMembership, setMyMembership] = useState<HotelMember | null | 'loading' | 'unavailable'>(
+    null
+  );
+  const [isGuestTrackingView] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('suivi') === '1';
+  });
+  const [guestExtAlerts, setGuestExtAlerts] = useState<GuestExtensionRequest[]>([]);
+  const processedExtIdsRef = useRef<Set<string>>(new Set());
+  const syncCacheRef = useRef<SyncDiffCache | null>(null);
+  const liveReadyRef = useRef(false);
+  const cloudWorkspaceExistsRef = useRef(false);
+  const stateRef = useRef(state);
+  const knownPendingMembersRef = useRef<Set<string>>(new Set());
+  const cloudSyncErrorShownRef = useRef(false);
   const [tab, setTab] = useState<ViewTab>('rooms');
   const [filter, setFilter] = useState<FilterMode>('all');
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -176,6 +231,11 @@ export function RoomBoardApp() {
       setToasts((prev) => prev.filter((item) => item.id !== id));
     }, 3800);
   }, []);
+
+  // Keep a live ref to state for debounced auto-sync and initial cloud seeding
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
   // Persist every state change automatically on this device
   useEffect(() => {
@@ -260,54 +320,357 @@ export function RoomBoardApp() {
     };
   }, [state.settings.wakeLockEnabled]);
 
-  // Firebase Auth listener + real-time incoming public booking requests
+  // Firebase Auth listener
   useEffect(() => {
-    let unsubRequests: (() => void) | null = null;
     const unsubAuth = onAuthStateChanged(auth, (user) => {
-      if (unsubRequests) {
-        unsubRequests();
-        unsubRequests = null;
-      }
       if (!user) {
         setCloudUserUid(null);
         setCloudUserEmail(null);
+        setCloudLiveActive(false);
+        setCloudMembers([]);
+        setMyMembership(null);
+        syncCacheRef.current = null;
+        liveReadyRef.current = false;
         return;
       }
       setCloudUserUid(user.uid);
       setCloudUserEmail(user.email || user.displayName || 'Compte connecté');
-      setState((prev) =>
-        prev.settings.cloudHotelId === user.uid
-          ? prev
-          : { ...prev, settings: { ...prev.settings, cloudHotelId: user.uid } }
-      );
-      try {
-        unsubRequests = subscribeIncomingPublicRequests(user.uid, (incoming) => {
-          setState((prev) => {
-            const existingIds = new Set(prev.reservations.map((r) => r.id));
-            const fresh = incoming.filter((item) => !existingIds.has(item.id));
-            if (fresh.length === 0) return prev;
-            return {
-              ...prev,
-              reservations: [...fresh, ...prev.reservations],
-            };
-          });
-          if (incoming.length > 0) {
-            pushToast(
-              incoming.length === 1
-                ? `Nouvelle réservation en ligne : ${incoming[0].guestName}.`
-                : `${incoming.length} nouvelles réservations en ligne reçues.`
-            );
-          }
-        });
-      } catch {
-        // Ignore gracefully if Firestore rules are not yet deployed
-      }
     });
     return () => {
-      if (unsubRequests) unsubRequests();
       unsubAuth();
     };
-  }, [pushToast]);
+  }, []);
+
+  // Determine whether this device targets its own workspace or a shared team link (?h={ownerUid})
+  const isJoiningSharedHotel = Boolean(
+    !publicView && cloudUserUid && cloudHotelIdParam && cloudHotelIdParam !== cloudUserUid
+  );
+  const sharedAccessApproved =
+    isJoiningSharedHotel &&
+    myMembership !== null &&
+    myMembership !== 'loading' &&
+    myMembership !== 'unavailable' &&
+    (myMembership.role === 'reception' || myMembership.role === 'gerant');
+  const activeHotelId = publicView
+    ? null
+    : cloudUserUid
+    ? isJoiningSharedHotel
+      ? sharedAccessApproved
+        ? cloudHotelIdParam
+        : null
+      : cloudUserUid
+    : null;
+  const cloudIsOwner = Boolean(activeHotelId && cloudUserUid && activeHotelId === cloudUserUid);
+  const cloudCanManage =
+    cloudIsOwner ||
+    (myMembership !== null &&
+      myMembership !== 'loading' &&
+      myMembership !== 'unavailable' &&
+      myMembership.role === 'gerant');
+
+  // When joining another Google account's hotel via ?h=..., subscribe to membership approval status
+  useEffect(() => {
+    if (!isJoiningSharedHotel || !cloudUserUid || !cloudHotelIdParam) {
+      setMyMembership(null);
+      return;
+    }
+    setMyMembership('loading');
+    const unsub = subscribeMyMembership(
+      cloudHotelIdParam,
+      cloudUserUid,
+      (member) => setMyMembership(member),
+      () => setMyMembership('unavailable')
+    );
+    return () => unsub();
+  }, [isJoiningSharedHotel, cloudUserUid, cloudHotelIdParam]);
+
+  // Real-time workspace subscription (onSnapshot) across all connected devices
+  useEffect(() => {
+    if (!activeHotelId) {
+      setCloudLiveActive(false);
+      liveReadyRef.current = false;
+      syncCacheRef.current = null;
+      return;
+    }
+
+    cloudSyncErrorShownRef.current = false;
+    liveReadyRef.current = false;
+    cloudWorkspaceExistsRef.current = false;
+    const cache = createSyncDiffCache(activeHotelId);
+    syncCacheRef.current = cache;
+
+    setState((prev) =>
+      prev.settings.cloudHotelId === activeHotelId
+        ? prev
+        : { ...prev, settings: { ...prev.settings, cloudHotelId: activeHotelId } }
+    );
+
+    const unsubWorkspace = subscribeHotelWorkspace(activeHotelId, cache, {
+      onWorkspaceSettings: (patch, exists) => {
+        if (!exists) {
+          cloudWorkspaceExistsRef.current = false;
+          liveReadyRef.current = true;
+          setCloudLiveActive(true);
+          if (cloudIsOwner) {
+            pushHotelWorkspaceDiff(activeHotelId, stateRef.current, cache, { isManager: true })
+              .then(() => {
+                cloudWorkspaceExistsRef.current = true;
+                setState((prev) => ({
+                  ...prev,
+                  settings: {
+                    ...prev.settings,
+                    cloudHotelId: activeHotelId,
+                    cloudLastSyncAt: new Date().toISOString(),
+                  },
+                }));
+              })
+              .catch(() => {
+                if (!cloudSyncErrorShownRef.current) {
+                  cloudSyncErrorShownRef.current = true;
+                  pushToast(
+                    'Synchro refusée. Vérifiez le déploiement de firestore.rules.',
+                    'warn'
+                  );
+                }
+              });
+          }
+          return;
+        }
+        cloudWorkspaceExistsRef.current = true;
+        liveReadyRef.current = true;
+        setCloudLiveActive(true);
+        setState((prev) => ({
+          ...prev,
+          settings: {
+            ...prev.settings,
+            ...patch,
+          },
+        }));
+      },
+      onCollectionUpdate: (name: SyncCollectionName, items: unknown[]) => {
+        if (!cloudWorkspaceExistsRef.current && items.length === 0) {
+          return;
+        }
+        if (name === 'rooms') {
+          const sorted = [...(items as SimpleRoom[])].sort((a, b) =>
+            String(a.number || '').localeCompare(String(b.number || ''), 'fr', { numeric: true })
+          );
+          if (sorted.length > 0 || cloudWorkspaceExistsRef.current) {
+            setState((prev) => ({ ...prev, rooms: sorted }));
+          }
+        } else if (name === 'stays') {
+          setState((prev) => ({ ...prev, stays: items as ActiveStay[] }));
+        } else if (name === 'reservations') {
+          const sorted = [...(items as SimpleReservation[])].sort(
+            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          );
+          setState((prev) => ({ ...prev, reservations: sorted }));
+        } else if (name === 'history') {
+          const sorted = [...(items as SimpleState['history'])].sort(
+            (a, b) => new Date(b.endedAt).getTime() - new Date(a.endedAt).getTime()
+          );
+          setState((prev) => ({ ...prev, history: sorted }));
+        } else if (name === 'expenses') {
+          const sorted = [...(items as ExpenseItem[])].sort(
+            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          );
+          setState((prev) => ({ ...prev, expenses: sorted }));
+        } else if (name === 'shifts') {
+          const sorted = [...(items as CashShift[])].sort(
+            (a, b) => new Date(b.openedAt).getTime() - new Date(a.openedAt).getTime()
+          );
+          setState((prev) => ({ ...prev, cashShifts: sorted }));
+        } else if (name === 'clients') {
+          setState((prev) => ({ ...prev, clients: items as ClientProfile[] }));
+        } else if (name === 'staff') {
+          const staffItems = items as StaffMember[];
+          if (staffItems.length > 0) {
+            setState((prev) => ({ ...prev, staff: staffItems }));
+          }
+        }
+      },
+      onError: () => {
+        if (!cloudSyncErrorShownRef.current) {
+          cloudSyncErrorShownRef.current = true;
+          setCloudLiveActive(false);
+          pushToast(
+            'Synchro temps réel indisponible (règles Firestore non autorisées ou hors ligne).',
+            'warn'
+          );
+        }
+      },
+    });
+
+    let unsubRequests: (() => void) | null = null;
+    try {
+      unsubRequests = subscribeIncomingPublicRequests(activeHotelId, (incoming) => {
+        setState((prev) => {
+          const existingIds = new Set(prev.reservations.map((r) => r.id));
+          const fresh = incoming.filter((item) => !existingIds.has(item.id));
+          if (fresh.length === 0) return prev;
+          return {
+            ...prev,
+            reservations: [...fresh, ...prev.reservations],
+          };
+        });
+        if (incoming.length > 0) {
+          pushToast(
+            incoming.length === 1
+              ? `Nouvelle réservation en ligne : ${incoming[0].guestName}.`
+              : `${incoming.length} nouvelles réservations en ligne reçues.`
+          );
+        }
+      });
+    } catch {
+      // Ignore gracefully if Firestore rules are not yet deployed
+    }
+
+    let unsubExtensions: (() => void) | null = null;
+    try {
+      unsubExtensions = subscribeIncomingExtensionRequests(activeHotelId, (incoming) => {
+        for (const req of incoming) {
+          if (processedExtIdsRef.current.has(req.id)) continue;
+          processedExtIdsRef.current.add(req.id);
+
+          const curState = stateRef.current;
+          const targetStay =
+            curState.stays.find((s) => s.id === req.stayId) ||
+            curState.stays.find((s) => s.guestToken && s.guestToken === req.passId);
+          if (!targetStay) continue;
+
+          const nowVal = Date.now();
+          const baseMs = Math.max(nowVal, new Date(targetStay.endsAt).getTime());
+          const nextEnd = new Date(baseMs + req.addMinutes * 60 * 1000).toISOString();
+          const safeExtra = Math.max(0, Math.round(req.extraAmount));
+          const updatedStay: ActiveStay = {
+            ...targetStay,
+            durationMinutes: targetStay.durationMinutes + req.addMinutes,
+            durationLabel: `${targetStay.durationLabel} ${req.durationLabel}`,
+            endsAt: nextEnd,
+            amount: targetStay.amount + safeExtra,
+            extensionsCount: (targetStay.extensionsCount || 0) + 1,
+            alertDismissed: false,
+            preAlertPlayed: false,
+            snoozedUntil: undefined,
+            lastGuestExtensionAt: req.createdAt,
+            lastGuestExtensionLabel: req.durationLabel,
+            lastGuestExtensionAmount: safeExtra,
+          };
+
+          lastAlarmRef.current.delete(targetStay.id);
+          preAlertedRef.current.delete(targetStay.id);
+
+          setState((prev) => ({
+            ...prev,
+            stays: prev.stays.map((s) => (s.id === targetStay.id ? updatedStay : s)),
+            auditLog: [
+              createAuditEntry({
+                actorName: 'Client (QR)',
+                actorRole: 'reception',
+                category: 'sejour',
+                action: 'Prolongation client via QR code',
+                target: `Ch. ${targetStay.roomNumber}`,
+                details: `${req.durationLabel} · +${formatFCFA(safeExtra)} à facturer`,
+              }),
+              ...prev.auditLog,
+            ].slice(0, 500),
+          }));
+
+          const targetRoom = curState.rooms.find((r) => r.id === targetStay.roomId);
+          publishPublicStayPass(activeHotelId, updatedStay, curState.settings, targetRoom, 'en_cours');
+
+          if (curState.settings.soundEnabled) {
+            playGentleReminder(curState.settings.alarmVolume);
+          }
+          setGuestExtAlerts((prev) => [req, ...prev.slice(0, 4)]);
+          pushToast(
+            `Prolongation client Ch. ${targetStay.roomNumber} : ${req.durationLabel} (+${formatFCFA(safeExtra)} à facturer).`,
+            'warn'
+          );
+
+          if (
+            curState.settings.browserPushEnabled &&
+            typeof window !== 'undefined' &&
+            'Notification' in window &&
+            Notification.permission === 'granted'
+          ) {
+            try {
+              new Notification(`Prolongation client — Ch. ${targetStay.roomNumber}`, {
+                body: `${req.durationLabel} ajouté (+${formatFCFA(safeExtra)} à facturer).`,
+                icon: '/pwa-192x192.png',
+                tag: `ext-${req.id}`,
+              });
+            } catch {
+              // ignore restricted notification context
+            }
+          }
+        }
+      });
+    } catch {
+      // Ignore gracefully if updated firestore.rules are not yet deployed
+    }
+
+    let unsubMembers: (() => void) | null = null;
+    if (cloudIsOwner) {
+      unsubMembers = subscribeHotelMembers(activeHotelId, (members) => {
+        setCloudMembers(members);
+        for (const m of members) {
+          if (m.role === 'pending' && !knownPendingMembersRef.current.has(m.uid)) {
+            knownPendingMembersRef.current.add(m.uid);
+            pushToast(`Nouvelle demande d’accès : ${m.displayName} (voir Réglages).`, 'warn');
+          }
+        }
+      });
+    } else {
+      setCloudMembers([]);
+    }
+
+    return () => {
+      unsubWorkspace();
+      if (unsubRequests) unsubRequests();
+      if (unsubExtensions) unsubExtensions();
+      if (unsubMembers) unsubMembers();
+    };
+  }, [activeHotelId, cloudIsOwner, pushToast]);
+
+  // Debounced diff-based auto-push (1.2s) so every local change syncs live with zero write loops
+  useEffect(() => {
+    if (!activeHotelId || !cloudLiveActive || !liveReadyRef.current || !syncCacheRef.current) {
+      return;
+    }
+    const cache = syncCacheRef.current;
+    const timer = window.setTimeout(() => {
+      if (!liveReadyRef.current || syncCacheRef.current !== cache) return;
+      pushHotelWorkspaceDiff(activeHotelId, stateRef.current, cache, {
+        isManager: cloudCanManage,
+      }).catch(() => {
+        // Silent retry on next state change or reconnect
+      });
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [
+    activeHotelId,
+    cloudLiveActive,
+    cloudCanManage,
+    state.rooms,
+    state.stays,
+    state.reservations,
+    state.history,
+    state.expenses,
+    state.cashShifts,
+    state.clients,
+    state.staff,
+    state.settings.hotelName,
+    state.settings.hotelPhone,
+    state.settings.hotelAddress,
+    state.settings.wifiName,
+    state.settings.wifiPassword,
+    state.settings.receiptFooterNote,
+    state.settings.nextReceiptSeq,
+    state.settings.defaultPaymentMethod,
+    state.settings.autoOpenReceiptOnQuickStart,
+    state.settings.wakeLockEnabled,
+  ]);
 
   // Derived overdue / alert lists
   const overdueStays = useMemo(
@@ -390,7 +753,7 @@ export function RoomBoardApp() {
         }
       }
 
-      // Expired timer handling
+      // Expired timer handling + clickable reminder notification to stop the alarm
       if (remainingMs <= 0) {
         const isSnoozed = Boolean(stay.snoozedUntil && stay.snoozedUntil > nowMs);
         if (isSnoozed) continue;
@@ -399,7 +762,6 @@ export function RoomBoardApp() {
         const shouldNotifyInitial = lastRang === 0;
         const repeatMs = repeatMinutes > 0 ? repeatMinutes * 60 * 1000 : Infinity;
         const shouldRepeat =
-          !continuousAlarm &&
           !stay.alertDismissed &&
           repeatMs !== Infinity &&
           nowMs - lastRang >= repeatMs;
@@ -410,20 +772,49 @@ export function RoomBoardApp() {
             playTimeUpAlarm(alarmSound, alarmVolume);
           }
           if (shouldNotifyInitial) {
-            pushToast(`Temps écoulé — Chambre ${stay.roomNumber} !`, 'err');
-            if (
-              browserPushEnabled &&
-              typeof window !== 'undefined' &&
-              'Notification' in window &&
-              Notification.permission === 'granted'
-            ) {
-              try {
-                new Notification(`Temps écoulé — Chambre ${stay.roomNumber}`, {
-                  body: `${stay.guestName} (${stay.durationLabel}) est arrivé à échéance.`,
-                  icon: '/pwa-192x192.png',
-                });
-              } catch {
-                // Silent ignore
+            pushToast(`Temps écoulé — Chambre ${stay.roomNumber} ! Cliquez « Arrêter l’alarme ».`, 'err');
+          } else if (shouldRepeat && !stay.alertDismissed) {
+            pushToast(`Rappel — Chambre ${stay.roomNumber} dépassée. Arrêtez l’alarme ou libérez.`, 'warn');
+          }
+          if (
+            browserPushEnabled &&
+            typeof window !== 'undefined' &&
+            'Notification' in window &&
+            Notification.permission === 'granted'
+          ) {
+            const title = `Temps écoulé — Chambre ${stay.roomNumber}`;
+            const body = `${stay.guestName} (${stay.durationLabel}) est arrivé à échéance. Cliquez ici pour arrêter l’alarme.`;
+            try {
+              const notif = new Notification(title, {
+                body,
+                icon: '/pwa-192x192.png',
+                tag: `alarm-${stay.id}`,
+                requireInteraction: true,
+              });
+              notif.onclick = () => {
+                window.focus();
+                stopContinuousAlarm();
+                setState((prev) => ({
+                  ...prev,
+                  stays: prev.stays.map((s) =>
+                    s.id === stay.id ? { ...s, alertDismissed: true, snoozedUntil: undefined } : s
+                  ),
+                }));
+                notif.close();
+              };
+            } catch {
+              // Fallback for mobile PWAs where Notification constructor is restricted
+              if ('serviceWorker' in navigator) {
+                navigator.serviceWorker.ready
+                  .then((reg) =>
+                    reg.showNotification(title, {
+                      body,
+                      icon: '/pwa-192x192.png',
+                      tag: `alarm-${stay.id}`,
+                      requireInteraction: true,
+                    })
+                  )
+                  .catch(() => {});
               }
             }
           }
@@ -515,25 +906,51 @@ export function RoomBoardApp() {
     });
   }, [state.rooms, stayByRoomId, filter, nowMs]);
 
-  const buildStayReceipt = (stay: ActiveStay): ReceiptData => ({
-    receiptNumber: stay.receiptNumber || `REC-${stay.id.slice(-4).toUpperCase()}`,
-    roomNumber: stay.roomNumber,
-    roomName: stay.roomName,
-    guestName: stay.guestName,
-    ...(stay.guestPhone ? { guestPhone: stay.guestPhone } : {}),
-    durationLabel: stay.durationLabel,
-    startedAt: stay.startedAt,
-    endedAt: stay.endsAt,
-    amount: stay.amount,
-    ...(stay.depositAmount !== undefined ? { depositAmount: stay.depositAmount } : {}),
-    paymentMethod: stay.paymentMethod || 'Espèces',
-    ...(stay.paymentDetail ? { paymentDetail: stay.paymentDetail } : {}),
-    ...(stay.fneReference ? { fneReference: stay.fneReference } : {}),
-    ...(stay.fneInvoiceType ? { fneInvoiceType: stay.fneInvoiceType } : {}),
-    ...(stay.clientNcc ? { clientNcc: stay.clientNcc } : {}),
-    ...(stay.cashierName ? { cashierName: stay.cashierName } : {}),
-    statusLabel: 'En cours',
-  });
+  const buildStayReceipt = (stay: ActiveStay): ReceiptData => {
+    const token = stay.guestToken || generateGuestToken();
+    const stayWithToken: ActiveStay = stay.guestToken ? stay : { ...stay, guestToken: token };
+    const room = state.rooms.find((r) => r.id === stay.roomId);
+    const targetHotelId = activeHotelId || state.settings.cloudHotelId;
+
+    if (!stay.guestToken) {
+      setState((prev) => ({
+        ...prev,
+        stays: prev.stays.map((s) => (s.id === stay.id ? { ...s, guestToken: token } : s)),
+      }));
+    }
+    if (targetHotelId) {
+      publishPublicStayPass(targetHotelId, stayWithToken, state.settings, room, 'en_cours');
+    }
+
+    const guestPassUrl = buildGuestStayUrl({
+      hotelId: targetHotelId,
+      hotelName: state.settings.hotelName,
+      hotelPhone: state.settings.hotelPhone,
+      stay: stayWithToken,
+      room,
+    });
+
+    return {
+      receiptNumber: stay.receiptNumber || `REC-${stay.id.slice(-4).toUpperCase()}`,
+      roomNumber: stay.roomNumber,
+      roomName: stay.roomName,
+      guestName: stay.guestName,
+      ...(stay.guestPhone ? { guestPhone: stay.guestPhone } : {}),
+      durationLabel: stay.durationLabel,
+      startedAt: stay.startedAt,
+      endedAt: stay.endsAt,
+      amount: stay.amount,
+      ...(stay.depositAmount !== undefined ? { depositAmount: stay.depositAmount } : {}),
+      paymentMethod: stay.paymentMethod || 'Espèces',
+      ...(stay.paymentDetail ? { paymentDetail: stay.paymentDetail } : {}),
+      ...(stay.fneReference ? { fneReference: stay.fneReference } : {}),
+      ...(stay.fneInvoiceType ? { fneInvoiceType: stay.fneInvoiceType } : {}),
+      ...(stay.clientNcc ? { clientNcc: stay.clientNcc } : {}),
+      ...(stay.cashierName ? { cashierName: stay.cashierName } : {}),
+      statusLabel: 'En cours',
+      guestPassUrl,
+    };
+  };
 
   const withAudit = (
     prev: SimpleState,
@@ -609,7 +1026,11 @@ export function RoomBoardApp() {
       alertDismissed: false,
       preAlertPlayed: false,
       extensionsCount: 0,
+      guestToken: generateGuestToken(),
     };
+    if (activeHotelId) {
+      publishPublicStayPass(activeHotelId, newStay, state.settings, payload.room, 'en_cours');
+    }
     setState((prev) => ({
       ...prev,
       settings: {
@@ -697,24 +1118,26 @@ export function RoomBoardApp() {
     lastAlarmRef.current.delete(stay.id);
     preAlertedRef.current.delete(stay.id);
 
+    const updatedStayPreview: ActiveStay = {
+      ...stay,
+      durationMinutes: stay.durationMinutes + addMinutes,
+      durationLabel: `${stay.durationLabel} ${labelSuffix}`,
+      endsAt: nextEnd,
+      amount: nextAmount,
+      depositAmount: nextDeposit,
+      extensionsCount: (stay.extensionsCount || 0) + 1,
+      alertDismissed: false,
+      preAlertPlayed: false,
+      snoozedUntil: undefined,
+    };
+    if (activeHotelId) {
+      const targetRoom = state.rooms.find((r) => r.id === stay.roomId);
+      publishPublicStayPass(activeHotelId, updatedStayPreview, state.settings, targetRoom, 'en_cours');
+    }
+
     setState((prev) => ({
       ...prev,
-      stays: prev.stays.map((s) =>
-        s.id === stay.id
-          ? {
-              ...s,
-              durationMinutes: s.durationMinutes + addMinutes,
-              durationLabel: `${s.durationLabel} ${labelSuffix}`,
-              endsAt: nextEnd,
-              amount: nextAmount,
-              depositAmount: nextDeposit,
-              extensionsCount: (s.extensionsCount || 0) + 1,
-              alertDismissed: false,
-              preAlertPlayed: false,
-              snoozedUntil: undefined,
-            }
-          : s
-      ),
+      stays: prev.stays.map((s) => (s.id === stay.id ? updatedStayPreview : s)),
       auditLog:
         !paidNow && safeExtra > 0
           ? withAudit(
@@ -758,6 +1181,23 @@ export function RoomBoardApp() {
     if (!destRoom) return;
     const isTransfer = targetStay.roomId !== destRoom.id;
 
+    const updatedStay: ActiveStay = {
+      ...targetStay,
+      roomId: destRoom.id,
+      roomNumber: destRoom.number,
+      roomName: destRoom.name,
+      guestName: updates.guestName,
+      guestPhone: updates.guestPhone,
+      amount: Math.max(0, updates.amount),
+      depositAmount: Math.max(0, updates.depositAmount),
+      paymentMethod: updates.paymentMethod,
+      notes: updates.notes,
+    };
+
+    if (activeHotelId && updatedStay.guestToken) {
+      publishPublicStayPass(activeHotelId, updatedStay, state.settings, destRoom, 'en_cours');
+    }
+
     setState((prev) => ({
       ...prev,
       rooms: isTransfer
@@ -767,26 +1207,11 @@ export function RoomBoardApp() {
             return r;
           })
         : prev.rooms,
-      stays: prev.stays.map((s) =>
-        s.id === stayId
-          ? {
-              ...s,
-              roomId: destRoom.id,
-              roomNumber: destRoom.number,
-              roomName: destRoom.name,
-              guestName: updates.guestName,
-              guestPhone: updates.guestPhone,
-              amount: Math.max(0, updates.amount),
-              depositAmount: Math.max(0, updates.depositAmount),
-              paymentMethod: updates.paymentMethod,
-              notes: updates.notes,
-            }
-          : s
-      ),
+      stays: prev.stays.map((s) => (s.id === stayId ? updatedStay : s)),
       auditLog:
         isTransfer ||
-        targetStay.amount !== Math.max(0, updates.amount) ||
-        (targetStay.depositAmount ?? targetStay.amount) !== Math.max(0, updates.depositAmount)
+        targetStay.amount !== updatedStay.amount ||
+        (targetStay.depositAmount ?? targetStay.amount) !== updatedStay.depositAmount
           ? withAudit(
               prev,
               'sejour',
@@ -794,7 +1219,7 @@ export function RoomBoardApp() {
               `Ch. ${destRoom.number}`,
               isTransfer
                 ? `De Ch. ${targetStay.roomNumber} vers Ch. ${destRoom.number} (${updates.guestName})`
-                : `Total ${formatFCFA(targetStay.amount)} → ${formatFCFA(Math.max(0, updates.amount))} · Payé ${formatFCFA(Math.max(0, updates.depositAmount))}`
+                : `Total ${formatFCFA(targetStay.amount)} → ${formatFCFA(updatedStay.amount)} · Payé ${formatFCFA(updatedStay.depositAmount ?? 0)}`
             )
           : prev.auditLog,
     }));
@@ -809,6 +1234,10 @@ export function RoomBoardApp() {
     stopContinuousAlarm();
     lastAlarmRef.current.delete(stay.id);
     preAlertedRef.current.delete(stay.id);
+    if (activeHotelId && stay.guestToken) {
+      const targetRoom = state.rooms.find((r) => r.id === stay.roomId);
+      publishPublicStayPass(activeHotelId, stay, state.settings, targetRoom, 'annule');
+    }
     setState((prev) => ({
       ...prev,
       rooms: prev.rooms.map((r) => (r.id === stay.roomId ? { ...r, status: 'libre' } : r)),
@@ -843,6 +1272,10 @@ export function RoomBoardApp() {
     stopContinuousAlarm();
     lastAlarmRef.current.delete(stay.id);
     preAlertedRef.current.delete(stay.id);
+    if (activeHotelId && stay.guestToken) {
+      const targetRoom = state.rooms.find((r) => r.id === stay.roomId);
+      publishPublicStayPass(activeHotelId, stay, state.settings, targetRoom, 'termine');
+    }
     const endedIso = new Date().toISOString();
     setState((prev) => ({
       ...prev,
@@ -894,6 +1327,44 @@ export function RoomBoardApp() {
         s.id === stay.id ? { ...s, alertDismissed: true, snoozedUntil: undefined } : s
       ),
     }));
+  };
+
+  const handleStopAllAlarms = () => {
+    stopContinuousAlarm();
+    const overdueIds = new Set(overdueStays.map((s) => s.id));
+    setState((prev) => ({
+      ...prev,
+      stays: prev.stays.map((s) =>
+        overdueIds.has(s.id) ? { ...s, alertDismissed: true, snoozedUntil: undefined } : s
+      ),
+    }));
+    pushToast('Alarme arrêtée.');
+  };
+
+  const handleMarkExtensionPaid = (req: GuestExtensionRequest) => {
+    const targetStay = state.stays.find((s) => s.id === req.stayId);
+    if (targetStay) {
+      const prevPaid = getBalanceBreakdown(targetStay.amount, targetStay.depositAmount).paid;
+      const nextDeposit = Math.min(targetStay.amount, prevPaid + Math.max(0, req.extraAmount));
+      const updatedStay: ActiveStay = { ...targetStay, depositAmount: nextDeposit };
+      setState((prev) => ({
+        ...prev,
+        stays: prev.stays.map((s) => (s.id === targetStay.id ? updatedStay : s)),
+        auditLog: withAudit(
+          prev,
+          'sejour',
+          'Supplément QR encaissé',
+          `Ch. ${targetStay.roomNumber}`,
+          `${req.durationLabel} · +${formatFCFA(req.extraAmount)}`
+        ),
+      }));
+      if (activeHotelId) {
+        const room = state.rooms.find((r) => r.id === targetStay.roomId);
+        publishPublicStayPass(activeHotelId, updatedStay, state.settings, room, 'en_cours');
+      }
+      pushToast(`Chambre ${targetStay.roomNumber} : supplément ${formatFCFA(req.extraAmount)} encaissé.`);
+    }
+    setGuestExtAlerts((prev) => prev.filter((a) => a.id !== req.id));
   };
 
   const handleAssignCleaning = (room: SimpleRoom, staffName: string) => {
@@ -1308,11 +1779,7 @@ export function RoomBoardApp() {
       const user = await signInHotelCloud();
       setCloudUserUid(user.uid);
       setCloudUserEmail(user.email || user.displayName || 'Compte connecté');
-      setState((prev) => ({
-        ...prev,
-        settings: { ...prev.settings, cloudHotelId: user.uid },
-      }));
-      pushToast(`Connecté : ${user.email || 'Compte Google'}.`);
+      pushToast(`Connecté : ${user.email || 'Compte Google'}. Synchro temps réel en cours.`);
     } catch {
       pushToast('Connexion Google annulée ou indisponible.', 'warn');
     } finally {
@@ -1326,6 +1793,10 @@ export function RoomBoardApp() {
       await signOutHotelCloud();
       setCloudUserUid(null);
       setCloudUserEmail(null);
+      setCloudLiveActive(false);
+      setCloudMembers([]);
+      syncCacheRef.current = null;
+      liveReadyRef.current = false;
       pushToast('Déconnecté de la synchronisation en ligne.');
     } catch {
       pushToast('Impossible de se déconnecter.', 'err');
@@ -1334,19 +1805,56 @@ export function RoomBoardApp() {
     }
   };
 
+  const handleRequestSharedAccess = async () => {
+    const currentUser = auth.currentUser;
+    if (!currentUser || !cloudHotelIdParam) return;
+    setCloudSyncing(true);
+    try {
+      await requestHotelAccess(cloudHotelIdParam, currentUser);
+      pushToast('Demande envoyée au gérant. En attente d’autorisation.');
+    } catch {
+      pushToast(
+        'Demande impossible. Connectez-vous avec le compte Google principal ou déployez firestore.rules.',
+        'err'
+      );
+    } finally {
+      setCloudSyncing(false);
+    }
+  };
+
+  const handleApproveMember = async (member: HotelMember, role: 'reception' | 'gerant') => {
+    if (!activeHotelId) return;
+    try {
+      await updateHotelMemberRole(activeHotelId, member, role);
+      pushToast(`${member.displayName} autorisé (${role === 'gerant' ? 'Gérant' : 'Réception'}).`);
+    } catch {
+      pushToast('Impossible de mettre à jour ce membre.', 'err');
+    }
+  };
+
+  const handleRemoveMember = async (memberUid: string) => {
+    if (!activeHotelId) return;
+    try {
+      await removeHotelMember(activeHotelId, memberUid);
+      pushToast('Accès retiré.');
+    } catch {
+      pushToast('Impossible de retirer cet accès.', 'err');
+    }
+  };
+
   const handleCloudPush = async () => {
-    if (!cloudUserUid) {
+    if (!activeHotelId) {
       pushToast('Connectez-vous d’abord avec Google.', 'warn');
       return;
     }
     setCloudSyncing(true);
     try {
-      await pushHotelWorkspace(cloudUserUid, state);
+      await pushHotelWorkspace(activeHotelId, state);
       setState((prev) => ({
         ...prev,
         settings: {
           ...prev.settings,
-          cloudHotelId: cloudUserUid,
+          cloudHotelId: activeHotelId,
           cloudLastSyncAt: new Date().toISOString(),
         },
       }));
@@ -1362,15 +1870,15 @@ export function RoomBoardApp() {
   };
 
   const handleCloudPull = async () => {
-    if (!cloudUserUid) {
+    if (!activeHotelId) {
       pushToast('Connectez-vous d’abord avec Google.', 'warn');
       return;
     }
     setCloudSyncing(true);
     try {
-      const pulled = await pullHotelWorkspace(cloudUserUid);
+      const pulled = await pullHotelWorkspace(activeHotelId);
       if (!pulled) {
-        pushToast('Aucune sauvegarde en ligne trouvée pour ce compte.', 'warn');
+        pushToast('Aucune sauvegarde en ligne trouvée pour cet hôtel.', 'warn');
         return;
       }
       setState((prev) => ({
@@ -1382,10 +1890,11 @@ export function RoomBoardApp() {
         ...(pulled.expenses ? { expenses: pulled.expenses } : {}),
         ...(pulled.cashShifts ? { cashShifts: pulled.cashShifts } : {}),
         ...(pulled.clients ? { clients: pulled.clients } : {}),
+        ...(pulled.staff ? { staff: pulled.staff } : {}),
         settings: {
           ...prev.settings,
           ...(pulled.settings || {}),
-          cloudHotelId: cloudUserUid,
+          cloudHotelId: activeHotelId,
           cloudLastSyncAt: new Date().toISOString(),
         },
       }));
@@ -1447,6 +1956,11 @@ export function RoomBoardApp() {
     pushToast('Données de démo effacées. Toutes les chambres sont libres.');
   };
 
+  // Public guest receipt QR tracking page (live countdown + self-service time extension, no PIN)
+  if (isGuestTrackingView) {
+    return <GuestStayPage />;
+  }
+
   // Public client booking catalog (no PIN required)
   if (publicView) {
     return (
@@ -1493,22 +2007,22 @@ export function RoomBoardApp() {
   });
 
   return (
-    <div className="min-h-screen bg-[#F6F7F9] text-[#111827] flex flex-col">
-      {/* Strict 3-zone Top Bar Contract */}
-      <header className="sticky top-0 z-30 h-14 sm:h-16 bg-white/95 backdrop-blur-md border-b border-[#E5E7EB] no-print">
-        <div className="max-w-[1360px] h-full mx-auto px-4 sm:px-6 flex items-center justify-between gap-4 sm:gap-8">
+    <div className="h-[100dvh] w-full bg-[#F6F7F9] text-[#111827] flex flex-col overflow-hidden print:h-auto print:overflow-visible">
+      {/* Strict 3-zone Top Bar Contract — permanently pinned above scroll viewport */}
+      <header className="shrink-0 z-30 pt-safe px-safe bg-white/95 backdrop-blur-md border-b border-[#E5E7EB] no-print">
+        <div className="max-w-[1360px] h-14 sm:h-16 mx-auto px-3.5 sm:px-6 flex items-center justify-between gap-2.5 sm:gap-8">
           {/* Zone 1: Brand wordmark only */}
           <button
             type="button"
             onClick={() => setTab('rooms')}
-            className="font-display text-xl sm:text-2xl font-bold tracking-tight text-[#111827] whitespace-nowrap shrink-0"
+            className="font-display text-lg sm:text-2xl font-bold tracking-tight text-[#111827] whitespace-nowrap truncate min-w-0 text-left"
           >
             {state.settings.hotelName}
           </button>
 
           {/* Zone 2: 4 concise single-line text nav links */}
           <nav
-            className="hidden sm:flex items-center gap-6 text-sm font-medium"
+            className="hidden sm:flex items-center gap-5 md:gap-6 text-sm font-medium shrink-0"
             aria-label="Navigation principale"
           >
             {([
@@ -1550,18 +2064,134 @@ export function RoomBoardApp() {
               setPreselectedRoomId(null);
               setCheckInOpen(true);
             }}
-            className="h-9 px-3.5 sm:px-4 rounded-xl bg-[#111827] text-white text-xs sm:text-sm font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+            className="h-9 px-3 sm:px-4 rounded-xl bg-[#111827] text-white text-xs sm:text-sm font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
           >
-            <Plus className="w-4 h-4" />
-            <span>Nouvelle entrée</span>
+            <Plus className="w-4 h-4 shrink-0" />
+            <span className="sm:hidden">Entrée</span>
+            <span className="hidden sm:inline">Nouvelle entrée</span>
           </button>
         </div>
       </header>
 
-      {/* Main Viewport */}
-      <main className="flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-24 sm:pb-10">
+      {/* Main Independently Scrollable App Viewport */}
+      <main className="flex-1 min-h-0 overflow-y-auto app-scroll px-safe w-full print:overflow-visible print:h-auto">
+        <div className="max-w-[1360px] w-full mx-auto px-3.5 sm:px-6 py-4 sm:py-6 pb-6 sm:pb-10">
+          <OfflineBadge />
+          <InstallAppMobileBar />
+
+        {/* Global guest QR time-extension alert banner (visible on all tabs) */}
+        {guestExtAlerts.length > 0 && (
+          <div className="mb-4 space-y-2 no-print">
+            {guestExtAlerts.map((req) => (
+              <div
+                key={req.id}
+                className="bg-[#FFFBEB] border border-[#FCD34D] rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-xs"
+              >
+                <div className="flex items-center gap-2.5 text-[#92400E] min-w-0">
+                  <Clock className="w-4 h-4 shrink-0 text-[#D97706]" />
+                  <p className="text-xs sm:text-sm font-semibold">
+                    Ajout de temps client (QR) — Ch. {req.roomNumber} :{' '}
+                    <span className="font-mono">{req.durationLabel}</span> (+
+                    {formatFCFA(req.extraAmount)} à facturer)
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
+                  <button
+                    type="button"
+                    onClick={() => handleMarkExtensionPaid(req)}
+                    className="h-8 px-3 rounded-lg bg-[#059669] text-white text-xs font-semibold hover:bg-[#047857] whitespace-nowrap"
+                  >
+                    Encaisser
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = state.stays.find((s) => s.id === req.stayId);
+                      if (target) setStayToEdit(target);
+                      setTab('rooms');
+                    }}
+                    className="h-8 px-3 rounded-lg border border-[#F59E0B] bg-white text-xs font-semibold text-[#92400E] hover:bg-[#FEF3C7] whitespace-nowrap"
+                  >
+                    Voir
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGuestExtAlerts((prev) => prev.filter((x) => x.id !== req.id))}
+                    aria-label="Fermer"
+                    className="w-8 h-8 rounded-lg flex items-center justify-center text-[#92400E] hover:bg-[#FEF3C7]"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Persistent global reminder bar whenever an alarm is active so user can stop it from any tab */}
+        {unacknowledgedOverdue.length > 0 && (
+          <div className="mb-4 bg-[#DC2626] text-white rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-sm no-print">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <BellRing className="w-4 h-4 shrink-0" />
+              <p className="text-xs sm:text-sm font-semibold truncate">
+                Rappel — Temps écoulé :{' '}
+                {unacknowledgedOverdue.map((s) => `Ch. ${s.roomNumber}`).join(', ')}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
+              <button
+                type="button"
+                onClick={handleStopAllAlarms}
+                className="h-8 px-3 rounded-lg bg-white text-[#DC2626] text-xs font-bold hover:bg-[#FEF2F2] inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <BellOff className="w-3.5 h-3.5" />
+                <span>Arrêter l’alarme</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {tab === 'rooms' && (
           <div className="space-y-4">
+            {/* Shared multi-device link connection / approval banner */}
+            {!publicView && cloudHotelIdParam && !cloudLiveActive && (
+              <div className="bg-[#EFF6FF] border border-[#BFDBFE] rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 text-[#1E40AF] min-w-0">
+                  <Cloud className="w-4 h-4 shrink-0 text-[#2563EB]" />
+                  <p className="text-xs sm:text-sm font-medium">
+                    {!cloudUserUid
+                      ? 'Lien partagé détecté — connectez-vous avec Google pour synchroniser cet appareil en temps réel.'
+                      : myMembership === 'loading'
+                      ? 'Vérification de l’accès à l’hôtel partagé…'
+                      : myMembership === 'unavailable'
+                      ? 'Pour synchroniser avec cet hôtel, connectez le compte Google principal (ou déployez les nouvelles règles Firebase).'
+                      : myMembership && myMembership.role === 'pending'
+                      ? 'Demande envoyée — en attente d’autorisation par le gérant dans Réglages.'
+                      : 'Connectez cet appareil à l’hôtel partagé pour voir les mêmes chambres en direct.'}
+                  </p>
+                </div>
+                {!cloudUserUid ? (
+                  <button
+                    type="button"
+                    disabled={cloudSyncing}
+                    onClick={handleCloudSignIn}
+                    className="h-8 px-3 rounded-lg bg-[#2563EB] text-white text-xs font-semibold hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 self-start sm:self-auto disabled:opacity-50"
+                  >
+                    Connecter
+                  </button>
+                ) : myMembership === null ? (
+                  <button
+                    type="button"
+                    disabled={cloudSyncing}
+                    onClick={handleRequestSharedAccess}
+                    className="h-8 px-3 rounded-lg bg-[#2563EB] text-white text-xs font-semibold hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 self-start sm:self-auto disabled:opacity-50"
+                  >
+                    Demander l’accès
+                  </button>
+                ) : null}
+              </div>
+            )}
+
             {/* Overdue banner */}
             {overdueStays.length > 0 && (
               <div className="bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -1746,7 +2376,7 @@ export function RoomBoardApp() {
             </div>
 
             {/* Compact unboxed KPI strip incl. simple daily summary */}
-            <div className="grid grid-cols-3 sm:grid-cols-7 bg-white border border-[#E5E7EB] rounded-2xl divide-x divide-y sm:divide-y-0 divide-[#E5E7EB] overflow-hidden">
+            <div className="grid grid-cols-3 md:grid-cols-4 xl:grid-cols-7 bg-white border border-[#E5E7EB] rounded-2xl divide-x divide-y xl:divide-y-0 divide-[#E5E7EB] overflow-hidden">
               <div className="px-3.5 py-2.5">
                 <p className="text-[11px] font-medium text-[#6B7280]">Libres</p>
                 <p className="font-display text-xl sm:text-2xl font-bold text-[#059669] tabular-nums">
@@ -1794,7 +2424,7 @@ export function RoomBoardApp() {
               <button
                 type="button"
                 onClick={() => setTab('history')}
-                className="px-3.5 py-2.5 text-left hover:bg-[#F9FAFB] transition-colors col-span-3 sm:col-span-1"
+                className="px-3.5 py-2.5 text-left hover:bg-[#F9FAFB] transition-colors col-span-3 md:col-span-2 xl:col-span-1"
               >
                 <p className="text-[11px] font-medium text-[#6B7280] whitespace-nowrap">Total jour</p>
                 <p className="font-display text-base sm:text-lg font-bold text-[#111827] tabular-nums leading-7 truncate">
@@ -1896,7 +2526,7 @@ export function RoomBoardApp() {
                 )}
               </div>
             ) : (
-              <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
                 {filteredRooms.map((room) => {
                   const stay = stayByRoomId.get(room.id);
                   const nextRes = nextReservationByRoomId.get(room.id);
@@ -2417,6 +3047,10 @@ export function RoomBoardApp() {
             isManager={isManager}
             cloudUserEmail={cloudUserEmail}
             cloudSyncing={cloudSyncing}
+            cloudLiveActive={cloudLiveActive}
+            cloudHotelId={activeHotelId}
+            cloudIsOwner={cloudIsOwner}
+            cloudMembers={cloudMembers}
             resolveUrl={resolveUrl}
             onUpdateSettings={handleUpdateSettings}
             onOpenNewRoom={openNewRoom}
@@ -2434,41 +3068,46 @@ export function RoomBoardApp() {
             onCloudSignOut={handleCloudSignOut}
             onCloudPush={handleCloudPush}
             onCloudPull={handleCloudPull}
+            onApproveMember={handleApproveMember}
+            onRemoveMember={handleRemoveMember}
             onExportBackup={handleExportBackup}
             onImportBackup={handleImportBackup}
             onResetDemo={handleResetDemo}
             onNotify={pushToast}
           />
         )}
+        </div>
       </main>
 
-      {/* Mobile bottom tab bar */}
+      {/* Mobile bottom tab bar — permanently pinned outside scroll container */}
       <nav
-        className="fixed bottom-0 inset-x-0 z-30 sm:hidden bg-white border-t border-[#E5E7EB] grid grid-cols-4 h-16 pb-safe no-print"
+        className="shrink-0 z-30 sm:hidden bg-white/95 backdrop-blur-md border-t border-[#E5E7EB] pb-safe px-safe no-print"
         aria-label="Navigation mobile"
       >
-        {([
-          { id: 'rooms', label: 'Chambres', icon: Clock },
-          { id: 'reservations', label: 'Résa', icon: CalendarClock },
-          { id: 'history', label: 'Historique', icon: CheckCircle2 },
-          { id: 'settings', label: 'Réglages', icon: Volume2 },
-        ] as const).map((item) => {
-          const Icon = item.icon;
-          const active = tab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
-                active ? 'text-[#2563EB]' : 'text-[#6B7280]'
-              }`}
-            >
-              <Icon className="w-5 h-5" />
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
+        <div className="grid grid-cols-4 h-[60px]">
+          {([
+            { id: 'rooms', label: 'Chambres', icon: Clock },
+            { id: 'reservations', label: 'Résa', icon: CalendarClock },
+            { id: 'history', label: 'Historique', icon: CheckCircle2 },
+            { id: 'settings', label: 'Réglages', icon: Volume2 },
+          ] as const).map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium active:bg-[#F3F4F6] transition-colors ${
+                  active ? 'text-[#2563EB] font-semibold' : 'text-[#6B7280]'
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </nav>
 
       {/* Check-in modal */}
@@ -2533,7 +3172,7 @@ export function RoomBoardApp() {
 
       {/* Crisp light-mode toast notifications */}
       {toasts.length > 0 && (
-        <div className="fixed bottom-20 sm:bottom-6 right-4 z-50 flex flex-col gap-2 max-w-sm w-[calc(100%-2rem)] pointer-events-none no-print">
+        <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] sm:bottom-6 right-4 z-50 flex flex-col gap-2 max-w-sm w-[calc(100%-2rem)] pointer-events-none no-print">
           {toasts.map((t) => {
             const cls =
               t.tone === 'err'

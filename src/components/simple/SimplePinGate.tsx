@@ -98,7 +98,7 @@ export function SimplePinGate({
   }, [pushDigit, popDigit, clearPin, submitPin]);
 
   return (
-    <div className="min-h-screen bg-[#F6F7F9] text-[#111827] grid lg:grid-cols-12 items-stretch">
+    <div className="min-h-[100dvh] w-full bg-[#F6F7F9] text-[#111827] grid lg:grid-cols-12 items-stretch overflow-x-hidden">
       {/* Left bright architectural hospitality visual */}
       <div className="relative hidden lg:flex lg:col-span-7 overflow-hidden bg-[#E5E7EB]">
         <img
@@ -119,14 +119,14 @@ export function SimplePinGate({
       </div>
 
       {/* Right clean white keypad panel */}
-      <div className="lg:col-span-5 flex flex-col justify-between p-6 sm:p-10 lg:p-12 bg-white border-l border-[#E5E7EB]">
+      <div className="lg:col-span-5 flex flex-col justify-between px-5 sm:px-10 lg:px-12 py-5 sm:py-10 lg:py-12 pt-safe pb-safe px-safe bg-white lg:border-l border-[#E5E7EB]">
         <div className="flex items-center justify-between">
-          <span className="font-display text-2xl font-bold tracking-tight text-[#111827] whitespace-nowrap">
+          <span className="font-display text-2xl font-bold tracking-tight text-[#111827] whitespace-nowrap truncate">
             {hotelName}
           </span>
         </div>
 
-        <div className="w-full max-w-xs mx-auto my-8 space-y-6">
+        <div className="w-full max-w-xs mx-auto my-4 sm:my-8 space-y-5 sm:space-y-6">
           <div>
             <h2 className="font-display text-3xl font-semibold text-[#111827] tracking-tight">
               Code d’accès

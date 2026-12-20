@@ -17,6 +17,7 @@ import { OperationType, auth, db, googleProvider, handleFirestoreError } from '.
 import { BRAND_IMAGES } from './seedData';
 import {
   ActiveStay,
+  AuditLogItem,
   CashShift,
   ClientProfile,
   ExpenseItem,
@@ -24,10 +25,76 @@ import {
   SimpleRoom,
   SimpleSettings,
   SimpleState,
+  StaffMember,
   StayHistoryItem,
 } from './simpleStore';
 
 const MAX_SYNC_ITEMS = 250;
+
+export type SyncCollectionName =
+  | 'rooms'
+  | 'stays'
+  | 'reservations'
+  | 'history'
+  | 'expenses'
+  | 'shifts'
+  | 'clients'
+  | 'staff'
+  | 'auditLog';
+
+const CORE_SUBCOLLECTIONS: SyncCollectionName[] = [
+  'rooms',
+  'stays',
+  'reservations',
+  'history',
+  'expenses',
+  'shifts',
+  'clients',
+];
+
+export type HotelMemberRole = 'pending' | 'reception' | 'gerant';
+
+export interface HotelMember {
+  uid: string;
+  hotelId: string;
+  email: string;
+  displayName: string;
+  role: HotelMemberRole;
+  requestedAt?: string;
+  updatedAt?: string;
+}
+
+export interface SyncDiffCache {
+  hotelId: string;
+  workspaceJson: string | null;
+  publicHotelJson: string | null;
+  publicRooms: Map<string, string>;
+  collections: Record<SyncCollectionName, Map<string, string>>;
+}
+
+export function createSyncDiffCache(hotelId: string): SyncDiffCache {
+  return {
+    hotelId,
+    workspaceJson: null,
+    publicHotelJson: null,
+    publicRooms: new Map(),
+    collections: {
+      rooms: new Map(),
+      stays: new Map(),
+      reservations: new Map(),
+      history: new Map(),
+      expenses: new Map(),
+      shifts: new Map(),
+      clients: new Map(),
+      staff: new Map(),
+      auditLog: new Map(),
+    },
+  };
+}
+
+function sanitizeId(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+}
 
 function sanitizePublicImageUrl(url?: string): string {
   if (!url || typeof url !== 'string') return BRAND_IMAGES.chambreAmbre;
@@ -45,6 +112,69 @@ function cleanMap<T extends Record<string, unknown>>(obj: T): Record<string, unk
   return out;
 }
 
+function stableJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((v) => stableJson(v)).join(',')}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableJson(v)}`).join(',')}}`;
+}
+
+function extractWorkspaceFields(settings: SimpleSettings) {
+  return {
+    hotelName: (settings.hotelName || "L'Écrin").slice(0, 80),
+    hotelPhone: (settings.hotelPhone || '').slice(0, 32),
+    hotelAddress: (settings.hotelAddress || '').slice(0, 140),
+    wifiName: (settings.wifiName || '').slice(0, 60),
+    wifiPassword: (settings.wifiPassword || '').slice(0, 60),
+    receiptFooterNote: (settings.receiptFooterNote || '').slice(0, 300),
+    nextReceiptSeq: Math.max(1, Math.floor(settings.nextReceiptSeq || 1)),
+    defaultPaymentMethod: settings.defaultPaymentMethod || 'Espèces',
+    autoOpenReceiptOnQuickStart: Boolean(settings.autoOpenReceiptOnQuickStart),
+    wakeLockEnabled: Boolean(settings.wakeLockEnabled),
+  };
+}
+
+function extractPublicHotelFields(hotelId: string, settings: SimpleSettings) {
+  return {
+    hotelId,
+    hotelName: (settings.hotelName || "L'Écrin").slice(0, 80),
+    hotelPhone: (settings.hotelPhone || '').slice(0, 32),
+    hotelAddress: (settings.hotelAddress || '').slice(0, 140),
+  };
+}
+
+function extractPublicRoomFields(hotelId: string, r: SimpleRoom) {
+  return {
+    id: sanitizeId(r.id),
+    hotelId,
+    number: (r.number || '1').slice(0, 16),
+    name: (r.name || 'Chambre').slice(0, 120),
+    category: ['Standard', 'Supérieure', 'Exécutive', 'Suite'].includes(r.category)
+      ? r.category
+      : 'Standard',
+    imageUrl: sanitizePublicImageUrl(r.imageUrl),
+    rate1h: Math.max(0, Number(r.rate1h) || 0),
+    rate2h: Math.max(0, Number(r.rate2h) || 0),
+    rate3h: Math.max(0, Number(r.rate3h) || 0),
+    rate6h: Math.max(0, Number(r.rate6h) || 0),
+    rateNight: Math.max(0, Number(r.rateNight) || 0),
+    status: ['libre', 'occupee', 'a_nettoyer', 'maintenance'].includes(r.status)
+      ? r.status
+      : 'libre',
+  };
+}
+
+export function buildHotelShareUrl(hotelId: string): string {
+  if (typeof window === 'undefined') return '';
+  return `${window.location.origin}/?h=${encodeURIComponent(hotelId)}`;
+}
+
 export async function signInHotelCloud(): Promise<User> {
   const cred = await signInWithPopup(auth, googleProvider);
   return cred.user;
@@ -58,93 +188,148 @@ export async function signOutHotelCloud(): Promise<void> {
 export async function publishPublicCatalog(
   ownerUid: string,
   settings: SimpleSettings,
-  rooms: SimpleRoom[]
+  rooms: SimpleRoom[],
+  cache?: SyncDiffCache
 ): Promise<void> {
-  const publicHotelPath = `publicHotels/${ownerUid}`;
+  const safeOwnerUid = sanitizeId(ownerUid);
+  const publicHotelPath = `publicHotels/${safeOwnerUid}`;
   try {
-    await setDoc(doc(db, 'publicHotels', ownerUid), {
-      hotelId: ownerUid,
-      hotelName: (settings.hotelName || "L'Écrin").slice(0, 80),
-      hotelPhone: (settings.hotelPhone || '').slice(0, 32),
-      hotelAddress: (settings.hotelAddress || '').slice(0, 140),
-      updatedAt: serverTimestamp(),
-    });
-
-    const existingRoomsSnap = await getDocs(
-      query(collection(db, 'publicHotels', ownerUid, 'rooms'), where('hotelId', '==', ownerUid), limit(100))
-    );
-    const keepIds = new Set(rooms.map((r) => r.id));
-    const batch = writeBatch(db);
-
-    for (const r of rooms) {
-      batch.set(doc(db, 'publicHotels', ownerUid, 'rooms', r.id), {
-        id: r.id,
-        hotelId: ownerUid,
-        number: (r.number || '1').slice(0, 16),
-        name: (r.name || 'Chambre').slice(0, 120),
-        category: ['Standard', 'Supérieure', 'Exécutive', 'Suite'].includes(r.category)
-          ? r.category
-          : 'Standard',
-        imageUrl: sanitizePublicImageUrl(r.imageUrl),
-        rate1h: Math.max(0, Number(r.rate1h) || 0),
-        rate2h: Math.max(0, Number(r.rate2h) || 0),
-        rate3h: Math.max(0, Number(r.rate3h) || 0),
-        rate6h: Math.max(0, Number(r.rate6h) || 0),
-        rateNight: Math.max(0, Number(r.rateNight) || 0),
-        status: ['libre', 'occupee', 'a_nettoyer', 'maintenance'].includes(r.status)
-          ? r.status
-          : 'libre',
+    const hotelData = extractPublicHotelFields(safeOwnerUid, settings);
+    const hotelJson = stableJson(hotelData);
+    if (!cache || cache.publicHotelJson !== hotelJson) {
+      await setDoc(doc(db, 'publicHotels', safeOwnerUid), {
+        ...hotelData,
         updatedAt: serverTimestamp(),
       });
+      if (cache) cache.publicHotelJson = hotelJson;
     }
 
-    for (const d of existingRoomsSnap.docs) {
-      if (!keepIds.has(d.id)) {
-        batch.delete(d.ref);
+    const keepIds = new Set<string>();
+    const ops: Array<
+      | { type: 'set'; id: string; json: string; data: ReturnType<typeof extractPublicRoomFields> }
+      | { type: 'delete'; id: string }
+    > = [];
+
+    for (const r of rooms) {
+      const safeRoomId = sanitizeId(r.id);
+      if (!safeRoomId) continue;
+      keepIds.add(safeRoomId);
+      const data = extractPublicRoomFields(safeOwnerUid, r);
+      const json = stableJson(data);
+      if (!cache || cache.publicRooms.get(safeRoomId) !== json) {
+        ops.push({ type: 'set', id: safeRoomId, json, data });
       }
     }
 
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, publicHotelPath);
-  }
-}
-
-async function syncSubcollection<T extends { id: string }>(
-  ownerUid: string,
-  subName: string,
-  items: T[]
-): Promise<void> {
-  const path = `hotels/${ownerUid}/${subName}`;
-  try {
-    const trimmed = items.slice(0, MAX_SYNC_ITEMS);
-    const colRef = collection(db, 'hotels', ownerUid, subName);
-    const existingSnap = await getDocs(
-      query(colRef, where('ownerUid', '==', ownerUid), limit(MAX_SYNC_ITEMS + 50))
-    );
-    const keepIds = new Set(trimmed.map((item) => item.id));
-
-    // Firestore batches allow up to 500 ops; chunk cleanly at 400
-    const ops: Array<{ type: 'set' | 'delete'; id: string; payload?: Record<string, unknown> }> = [];
-    for (const item of trimmed) {
-      const safePayload = cleanMap(item as unknown as Record<string, unknown>);
-      ops.push({ type: 'set', id: item.id, payload: safePayload });
-    }
-    for (const existingDoc of existingSnap.docs) {
-      if (!keepIds.has(existingDoc.id)) {
-        ops.push({ type: 'delete', id: existingDoc.id });
+    if (cache) {
+      for (const existingId of cache.publicRooms.keys()) {
+        if (!keepIds.has(existingId)) {
+          ops.push({ type: 'delete', id: existingId });
+        }
+      }
+    } else {
+      const existingRoomsSnap = await getDocs(
+        query(
+          collection(db, 'publicHotels', safeOwnerUid, 'rooms'),
+          where('hotelId', '==', safeOwnerUid),
+          limit(100)
+        )
+      );
+      for (const d of existingRoomsSnap.docs) {
+        if (!keepIds.has(d.id)) {
+          ops.push({ type: 'delete', id: d.id });
+        }
       }
     }
+
+    if (ops.length === 0) return;
 
     for (let i = 0; i < ops.length; i += 400) {
       const chunk = ops.slice(i, i + 400);
       const batch = writeBatch(db);
       for (const op of chunk) {
-        const ref = doc(db, 'hotels', ownerUid, subName, op.id);
-        if (op.type === 'set' && op.payload) {
+        const ref = doc(db, 'publicHotels', safeOwnerUid, 'rooms', op.id);
+        if (op.type === 'set') {
+          batch.set(ref, { ...op.data, updatedAt: serverTimestamp() });
+        } else {
+          batch.delete(ref);
+        }
+      }
+      await batch.commit();
+    }
+
+    if (cache) {
+      for (const op of ops) {
+        if (op.type === 'set') cache.publicRooms.set(op.id, op.json);
+        else cache.publicRooms.delete(op.id);
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, publicHotelPath);
+  }
+}
+
+async function syncSubcollectionDiff<T extends { id: string }>(
+  ownerUid: string,
+  subName: SyncCollectionName,
+  items: T[],
+  cache?: SyncDiffCache,
+  allowDeletes = true
+): Promise<number> {
+  const safeOwnerUid = sanitizeId(ownerUid);
+  const path = `hotels/${safeOwnerUid}/${subName}`;
+  const trimmed = items.slice(0, MAX_SYNC_ITEMS);
+  const knownMap = cache?.collections[subName];
+
+  const ops: Array<
+    | { type: 'set'; id: string; json: string; payload: Record<string, unknown> }
+    | { type: 'delete'; id: string }
+  > = [];
+  const keepIds = new Set<string>();
+
+  for (const item of trimmed) {
+    const safeItemId = sanitizeId(item.id);
+    if (!safeItemId) continue;
+    keepIds.add(safeItemId);
+    const safePayload = cleanMap(item as unknown as Record<string, unknown>);
+    const json = stableJson(safePayload);
+    if (!knownMap || knownMap.get(safeItemId) !== json) {
+      ops.push({ type: 'set', id: safeItemId, json, payload: safePayload });
+    }
+  }
+
+  if (allowDeletes) {
+    if (knownMap) {
+      for (const existingId of knownMap.keys()) {
+        if (!keepIds.has(existingId)) {
+          ops.push({ type: 'delete', id: existingId });
+        }
+      }
+    } else {
+      const colRef = collection(db, 'hotels', safeOwnerUid, subName);
+      const existingSnap = await getDocs(
+        query(colRef, where('ownerUid', '==', safeOwnerUid), limit(MAX_SYNC_ITEMS + 50))
+      );
+      for (const existingDoc of existingSnap.docs) {
+        if (!keepIds.has(existingDoc.id)) {
+          ops.push({ type: 'delete', id: existingDoc.id });
+        }
+      }
+    }
+  }
+
+  if (ops.length === 0) return 0;
+
+  try {
+    for (let i = 0; i < ops.length; i += 400) {
+      const chunk = ops.slice(i, i + 400);
+      const batch = writeBatch(db);
+      for (const op of chunk) {
+        const ref = doc(db, 'hotels', safeOwnerUid, subName, op.id);
+        if (op.type === 'set') {
           batch.set(ref, {
             id: op.id,
-            ownerUid,
+            ownerUid: safeOwnerUid,
             payload: op.payload,
             updatedAt: serverTimestamp(),
           });
@@ -154,27 +339,97 @@ async function syncSubcollection<T extends { id: string }>(
       }
       await batch.commit();
     }
+
+    if (knownMap) {
+      for (const op of ops) {
+        if (op.type === 'set') knownMap.set(op.id, op.json);
+        else knownMap.delete(op.id);
+      }
+    }
+    return ops.length;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
-/** Pushes local workspace state + public booking catalog to Firestore. */
+/**
+ * Diff-based workspace push: only writes documents that actually changed since
+ * the last snapshot/push. Safe to call on a debounced auto-sync timer.
+ */
+export async function pushHotelWorkspaceDiff(
+  ownerUid: string,
+  state: SimpleState,
+  cache: SyncDiffCache,
+  options?: { isManager?: boolean }
+): Promise<number> {
+  const safeOwnerUid = sanitizeId(ownerUid);
+  const isManager = options?.isManager !== false;
+  let written = 0;
+
+  const workspacePath = `hotels/${safeOwnerUid}`;
+  const wsFields = extractWorkspaceFields(state.settings);
+  const wsJson = stableJson(wsFields);
+  if (cache.workspaceJson !== wsJson) {
+    try {
+      await setDoc(doc(db, 'hotels', safeOwnerUid), {
+        ownerUid: safeOwnerUid,
+        ...wsFields,
+        updatedAt: serverTimestamp(),
+      });
+      cache.workspaceJson = wsJson;
+      written += 1;
+    } catch (error) {
+      // Non-manager team members may only update nextReceiptSeq — retry safely if needed
+      if (!isManager) {
+        try {
+          await setDoc(
+            doc(db, 'hotels', safeOwnerUid),
+            {
+              nextReceiptSeq: wsFields.nextReceiptSeq,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          );
+          cache.workspaceJson = wsJson;
+          written += 1;
+        } catch {
+          // Leave cache un-updated so manager device will persist settings
+        }
+      } else {
+        handleFirestoreError(error, OperationType.WRITE, workspacePath);
+      }
+    }
+  }
+
+  const results = await Promise.all([
+    syncSubcollectionDiff(safeOwnerUid, 'rooms', state.rooms, cache, isManager),
+    syncSubcollectionDiff(safeOwnerUid, 'stays', state.stays, cache, true),
+    syncSubcollectionDiff(safeOwnerUid, 'reservations', state.reservations, cache, true),
+    syncSubcollectionDiff(safeOwnerUid, 'history', state.history, cache, isManager),
+    syncSubcollectionDiff(safeOwnerUid, 'expenses', state.expenses, cache, isManager),
+    syncSubcollectionDiff(safeOwnerUid, 'shifts', state.cashShifts, cache, isManager),
+    syncSubcollectionDiff(safeOwnerUid, 'clients', state.clients, cache, isManager),
+    isManager
+      ? syncSubcollectionDiff(safeOwnerUid, 'staff', state.staff, cache, true).catch(() => 0)
+      : Promise.resolve(0),
+    publishPublicCatalog(safeOwnerUid, state.settings, state.rooms, cache)
+      .then(() => 0)
+      .catch(() => 0),
+  ]);
+
+  for (const c of results) written += c;
+  return written;
+}
+
+/** Pushes full local workspace state + public booking catalog to Firestore (manual force push). */
 export async function pushHotelWorkspace(ownerUid: string, state: SimpleState): Promise<void> {
-  const workspacePath = `hotels/${ownerUid}`;
+  const safeOwnerUid = sanitizeId(ownerUid);
+  const workspacePath = `hotels/${safeOwnerUid}`;
+  const wsFields = extractWorkspaceFields(state.settings);
   try {
-    await setDoc(doc(db, 'hotels', ownerUid), {
-      ownerUid,
-      hotelName: (state.settings.hotelName || "L'Écrin").slice(0, 80),
-      hotelPhone: (state.settings.hotelPhone || '').slice(0, 32),
-      hotelAddress: (state.settings.hotelAddress || '').slice(0, 140),
-      wifiName: (state.settings.wifiName || '').slice(0, 60),
-      wifiPassword: (state.settings.wifiPassword || '').slice(0, 60),
-      receiptFooterNote: (state.settings.receiptFooterNote || '').slice(0, 300),
-      nextReceiptSeq: Math.max(1, Math.floor(state.settings.nextReceiptSeq || 1)),
-      defaultPaymentMethod: state.settings.defaultPaymentMethod || 'Espèces',
-      autoOpenReceiptOnQuickStart: Boolean(state.settings.autoOpenReceiptOnQuickStart),
-      wakeLockEnabled: Boolean(state.settings.wakeLockEnabled),
+    await setDoc(doc(db, 'hotels', safeOwnerUid), {
+      ownerUid: safeOwnerUid,
+      ...wsFields,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -182,25 +437,30 @@ export async function pushHotelWorkspace(ownerUid: string, state: SimpleState): 
   }
 
   await Promise.all([
-    syncSubcollection(ownerUid, 'rooms', state.rooms),
-    syncSubcollection(ownerUid, 'stays', state.stays),
-    syncSubcollection(ownerUid, 'reservations', state.reservations),
-    syncSubcollection(ownerUid, 'history', state.history),
-    syncSubcollection(ownerUid, 'expenses', state.expenses),
-    syncSubcollection(ownerUid, 'shifts', state.cashShifts),
-    syncSubcollection(ownerUid, 'clients', state.clients),
-    publishPublicCatalog(ownerUid, state.settings, state.rooms),
+    syncSubcollectionDiff(safeOwnerUid, 'rooms', state.rooms),
+    syncSubcollectionDiff(safeOwnerUid, 'stays', state.stays),
+    syncSubcollectionDiff(safeOwnerUid, 'reservations', state.reservations),
+    syncSubcollectionDiff(safeOwnerUid, 'history', state.history),
+    syncSubcollectionDiff(safeOwnerUid, 'expenses', state.expenses),
+    syncSubcollectionDiff(safeOwnerUid, 'shifts', state.cashShifts),
+    syncSubcollectionDiff(safeOwnerUid, 'clients', state.clients),
+    syncSubcollectionDiff(safeOwnerUid, 'staff', state.staff).catch(() => 0),
+    publishPublicCatalog(safeOwnerUid, state.settings, state.rooms).catch(() => {}),
   ]);
 }
 
-async function readSubcollection<T>(ownerUid: string, subName: string): Promise<T[]> {
+async function readSubcollection<T>(ownerUid: string, subName: SyncCollectionName): Promise<T[]> {
   const path = `hotels/${ownerUid}/${subName}`;
   try {
     const snap = await getDocs(
-      query(collection(db, 'hotels', ownerUid, subName), where('ownerUid', '==', ownerUid), limit(MAX_SYNC_ITEMS))
+      query(
+        collection(db, 'hotels', ownerUid, subName),
+        where('ownerUid', '==', ownerUid),
+        limit(MAX_SYNC_ITEMS)
+      )
     );
     return snap.docs
-      .map((d) => (d.data()?.payload as T | undefined))
+      .map((d) => d.data()?.payload as T | undefined)
       .filter((v): v is T => Boolean(v));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
@@ -209,30 +469,38 @@ async function readSubcollection<T>(ownerUid: string, subName: string): Promise<
 
 /** Pulls full private hotel state from Firestore (for restoring or syncing a second device). */
 export async function pullHotelWorkspace(ownerUid: string): Promise<Partial<SimpleState> | null> {
-  const path = `hotels/${ownerUid}`;
+  const safeOwnerUid = sanitizeId(ownerUid);
+  const path = `hotels/${safeOwnerUid}`;
   try {
-    const wsSnap = await getDoc(doc(db, 'hotels', ownerUid));
+    const wsSnap = await getDoc(doc(db, 'hotels', safeOwnerUid));
     if (!wsSnap.exists()) return null;
     const ws = wsSnap.data();
 
-    const [rooms, stays, reservations, history, expenses, cashShifts, clients] = await Promise.all([
-      readSubcollection<SimpleRoom>(ownerUid, 'rooms'),
-      readSubcollection<ActiveStay>(ownerUid, 'stays'),
-      readSubcollection<SimpleReservation>(ownerUid, 'reservations'),
-      readSubcollection<StayHistoryItem>(ownerUid, 'history'),
-      readSubcollection<ExpenseItem>(ownerUid, 'expenses'),
-      readSubcollection<CashShift>(ownerUid, 'shifts'),
-      readSubcollection<ClientProfile>(ownerUid, 'clients'),
-    ]);
+    const [rooms, stays, reservations, history, expenses, cashShifts, clients, staff] =
+      await Promise.all([
+        readSubcollection<SimpleRoom>(safeOwnerUid, 'rooms'),
+        readSubcollection<ActiveStay>(safeOwnerUid, 'stays'),
+        readSubcollection<SimpleReservation>(safeOwnerUid, 'reservations'),
+        readSubcollection<StayHistoryItem>(safeOwnerUid, 'history'),
+        readSubcollection<ExpenseItem>(safeOwnerUid, 'expenses'),
+        readSubcollection<CashShift>(safeOwnerUid, 'shifts'),
+        readSubcollection<ClientProfile>(safeOwnerUid, 'clients'),
+        readSubcollection<StaffMember>(safeOwnerUid, 'staff').catch(() => [] as StaffMember[]),
+      ]);
 
     return {
       rooms,
       stays,
       reservations,
       history: history.sort((a, b) => new Date(b.endedAt).getTime() - new Date(a.endedAt).getTime()),
-      expenses: expenses.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
-      cashShifts: cashShifts.sort((a, b) => new Date(b.openedAt).getTime() - new Date(a.openedAt).getTime()),
+      expenses: expenses.sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      ),
+      cashShifts: cashShifts.sort(
+        (a, b) => new Date(b.openedAt).getTime() - new Date(a.openedAt).getTime()
+      ),
       clients,
+      ...(staff.length > 0 ? { staff } : {}),
       settings: {
         hotelName: String(ws.hotelName || "L'Écrin"),
         hotelPhone: String(ws.hotelPhone || ''),
@@ -244,12 +512,265 @@ export async function pullHotelWorkspace(ownerUid: string): Promise<Partial<Simp
         defaultPaymentMethod: ws.defaultPaymentMethod || 'Espèces',
         autoOpenReceiptOnQuickStart: Boolean(ws.autoOpenReceiptOnQuickStart),
         wakeLockEnabled: typeof ws.wakeLockEnabled === 'boolean' ? ws.wakeLockEnabled : true,
-        cloudHotelId: ownerUid,
+        cloudHotelId: safeOwnerUid,
         cloudLastSyncAt: new Date().toISOString(),
       } as SimpleSettings,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export interface LiveWorkspaceCallbacks {
+  onWorkspaceSettings: (patch: Partial<SimpleSettings>, exists: boolean) => void;
+  onCollectionUpdate: (name: SyncCollectionName, items: unknown[]) => void;
+  onError?: (error: unknown, path: string) => void;
+}
+
+/**
+ * Subscribes in real time (onSnapshot) to every workspace collection so all
+ * connected devices see identical live room states, timers, stays, reservations,
+ * history, expenses, shifts, and clients within milliseconds.
+ *
+ * Updates `cache` BEFORE notifying React state so remote snapshots are never
+ * echoed back to Firestore.
+ */
+export function subscribeHotelWorkspace(
+  ownerUid: string,
+  cache: SyncDiffCache,
+  callbacks: LiveWorkspaceCallbacks
+): () => void {
+  const safeOwnerUid = sanitizeId(ownerUid);
+  const unsubs: Array<() => void> = [];
+
+  // 1. Workspace settings document
+  const wsPath = `hotels/${safeOwnerUid}`;
+  unsubs.push(
+    onSnapshot(
+      doc(db, 'hotels', safeOwnerUid),
+      (snap) => {
+        if (!snap.exists()) {
+          callbacks.onWorkspaceSettings({}, false);
+          return;
+        }
+        const ws = snap.data();
+        const normalized = extractWorkspaceFields({
+          hotelName: String(ws.hotelName || "L'Écrin"),
+          hotelPhone: String(ws.hotelPhone || ''),
+          hotelAddress: String(ws.hotelAddress || ''),
+          wifiName: String(ws.wifiName || ''),
+          wifiPassword: String(ws.wifiPassword || ''),
+          receiptFooterNote: String(ws.receiptFooterNote || ''),
+          nextReceiptSeq: Math.max(1, Number(ws.nextReceiptSeq) || 1),
+          defaultPaymentMethod: ws.defaultPaymentMethod || 'Espèces',
+          autoOpenReceiptOnQuickStart: Boolean(ws.autoOpenReceiptOnQuickStart),
+          wakeLockEnabled: typeof ws.wakeLockEnabled === 'boolean' ? ws.wakeLockEnabled : true,
+        } as SimpleSettings);
+
+        if (!snap.metadata.hasPendingWrites) {
+          cache.workspaceJson = stableJson(normalized);
+        }
+        callbacks.onWorkspaceSettings(
+          {
+            ...normalized,
+            cloudHotelId: safeOwnerUid,
+            cloudLastSyncAt: new Date().toISOString(),
+          },
+          true
+        );
+      },
+      (error) => {
+        callbacks.onError?.(error, wsPath);
+      }
+    )
+  );
+
+  // 2. Real-time core subcollections
+  for (const subName of CORE_SUBCOLLECTIONS) {
+    const subPath = `hotels/${safeOwnerUid}/${subName}`;
+    const q = query(
+      collection(db, 'hotels', safeOwnerUid, subName),
+      where('ownerUid', '==', safeOwnerUid),
+      limit(MAX_SYNC_ITEMS)
+    );
+    unsubs.push(
+      onSnapshot(
+        q,
+        (snap) => {
+          const items: unknown[] = [];
+          const nextMap = new Map<string, string>();
+          for (const d of snap.docs) {
+            const payload = d.data()?.payload as Record<string, unknown> | undefined;
+            if (!payload) continue;
+            items.push(payload);
+            nextMap.set(sanitizeId(String(payload.id || d.id)), stableJson(cleanMap(payload)));
+          }
+          if (!snap.metadata.hasPendingWrites) {
+            cache.collections[subName] = nextMap;
+          }
+          callbacks.onCollectionUpdate(subName, items);
+        },
+        (error) => {
+          callbacks.onError?.(error, subPath);
+        }
+      )
+    );
+  }
+
+  // 3. Optional staff subcollection (silently skipped if updated rules are not deployed yet)
+  const staffPath = `hotels/${safeOwnerUid}/staff`;
+  unsubs.push(
+    onSnapshot(
+      query(
+        collection(db, 'hotels', safeOwnerUid, 'staff'),
+        where('ownerUid', '==', safeOwnerUid),
+        limit(100)
+      ),
+      (snap) => {
+        const items: unknown[] = [];
+        const nextMap = new Map<string, string>();
+        for (const d of snap.docs) {
+          const payload = d.data()?.payload as Record<string, unknown> | undefined;
+          if (!payload) continue;
+          items.push(payload);
+          nextMap.set(sanitizeId(String(payload.id || d.id)), stableJson(cleanMap(payload)));
+        }
+        if (!snap.metadata.hasPendingWrites) {
+          cache.collections.staff = nextMap;
+        }
+        callbacks.onCollectionUpdate('staff', items);
+      },
+      () => {
+        // Gracefully ignore when old firestore.rules do not yet include /staff
+        void staffPath;
+      }
+    )
+  );
+
+  return () => {
+    for (const u of unsubs) u();
+  };
+}
+
+/** Sends a team access request (role: 'pending') to join another owner's shared hotel workspace. */
+export async function requestHotelAccess(ownerUid: string, user: User): Promise<void> {
+  const safeOwnerUid = sanitizeId(ownerUid);
+  const safeMemberUid = sanitizeId(user.uid);
+  const path = `hotels/${safeOwnerUid}/members/${safeMemberUid}`;
+  try {
+    await setDoc(doc(db, 'hotels', safeOwnerUid, 'members', safeMemberUid), {
+      uid: safeMemberUid,
+      hotelId: safeOwnerUid,
+      email: (user.email || `${safeMemberUid}@local`).slice(0, 180),
+      displayName: (user.displayName || user.email || 'Équipe').slice(0, 120),
+      role: 'pending',
+      requestedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+/** Subscribes to the signed-in user's membership status in a shared hotel workspace. */
+export function subscribeMyMembership(
+  ownerUid: string,
+  memberUid: string,
+  onChange: (member: HotelMember | null) => void,
+  onUnavailable?: () => void
+): () => void {
+  const safeOwnerUid = sanitizeId(ownerUid);
+  const safeMemberUid = sanitizeId(memberUid);
+  return onSnapshot(
+    doc(db, 'hotels', safeOwnerUid, 'members', safeMemberUid),
+    (snap) => {
+      if (!snap.exists()) {
+        onChange(null);
+        return;
+      }
+      const d = snap.data();
+      onChange({
+        uid: String(d.uid || safeMemberUid),
+        hotelId: String(d.hotelId || safeOwnerUid),
+        email: String(d.email || ''),
+        displayName: String(d.displayName || 'Équipe'),
+        role: (['pending', 'reception', 'gerant'].includes(d.role)
+          ? d.role
+          : 'pending') as HotelMemberRole,
+      });
+    },
+    () => {
+      onUnavailable?.();
+    }
+  );
+}
+
+/** Owner listener for team members / pending access requests. */
+export function subscribeHotelMembers(
+  ownerUid: string,
+  onChange: (members: HotelMember[]) => void
+): () => void {
+  const safeOwnerUid = sanitizeId(ownerUid);
+  return onSnapshot(
+    query(
+      collection(db, 'hotels', safeOwnerUid, 'members'),
+      where('hotelId', '==', safeOwnerUid),
+      limit(50)
+    ),
+    (snap) => {
+      const list: HotelMember[] = snap.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          uid: String(d.uid || docSnap.id),
+          hotelId: String(d.hotelId || safeOwnerUid),
+          email: String(d.email || ''),
+          displayName: String(d.displayName || 'Équipe'),
+          role: (['pending', 'reception', 'gerant'].includes(d.role)
+            ? d.role
+            : 'pending') as HotelMemberRole,
+        };
+      });
+      onChange(list);
+    },
+    () => {
+      // Gracefully ignore when old firestore.rules do not yet include /members
+    }
+  );
+}
+
+/** Owner action to approve or change a team member's role. */
+export async function updateHotelMemberRole(
+  ownerUid: string,
+  member: HotelMember,
+  role: 'reception' | 'gerant'
+): Promise<void> {
+  const safeOwnerUid = sanitizeId(ownerUid);
+  const safeMemberUid = sanitizeId(member.uid);
+  const path = `hotels/${safeOwnerUid}/members/${safeMemberUid}`;
+  try {
+    await setDoc(
+      doc(db, 'hotels', safeOwnerUid, 'members', safeMemberUid),
+      {
+        role,
+        displayName: member.displayName.slice(0, 120),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+/** Owner or self action to remove/revoke a team member. */
+export async function removeHotelMember(ownerUid: string, memberUid: string): Promise<void> {
+  const safeOwnerUid = sanitizeId(ownerUid);
+  const safeMemberUid = sanitizeId(memberUid);
+  const path = `hotels/${safeOwnerUid}/members/${safeMemberUid}`;
+  try {
+    await deleteDoc(doc(db, 'hotels', safeOwnerUid, 'members', safeMemberUid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
@@ -263,7 +784,7 @@ export interface PublicHotelData {
 
 /** Reads the public non-PII hotel catalog for any client phone (no sign-in required). */
 export async function fetchPublicHotelCatalog(hotelId: string): Promise<PublicHotelData | null> {
-  const safeId = hotelId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const safeId = sanitizeId(hotelId);
   if (!safeId) return null;
   const path = `publicHotels/${safeId}`;
   try {
@@ -313,14 +834,14 @@ export async function submitPublicBookingRequest(
   hotelId: string,
   res: SimpleReservation
 ): Promise<void> {
-  const safeHotelId = hotelId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
-  const safeReqId = res.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const safeHotelId = sanitizeId(hotelId);
+  const safeReqId = sanitizeId(res.id);
   const path = `publicHotels/${safeHotelId}/requests/${safeReqId}`;
   try {
     await setDoc(doc(db, 'publicHotels', safeHotelId, 'requests', safeReqId), {
       id: safeReqId,
       hotelId: safeHotelId,
-      roomId: (res.roomId || 'rm').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128),
+      roomId: sanitizeId(res.roomId || 'rm'),
       roomNumber: (res.roomNumber || '1').slice(0, 16),
       roomName: (res.roomName || 'Chambre').slice(0, 120),
       guestName: (res.guestName || 'Client').slice(0, 120),
@@ -342,10 +863,11 @@ export function subscribeIncomingPublicRequests(
   ownerUid: string,
   onIncoming: (requests: SimpleReservation[]) => void
 ): () => void {
-  const path = `publicHotels/${ownerUid}/requests`;
+  const safeOwnerUid = sanitizeId(ownerUid);
+  const path = `publicHotels/${safeOwnerUid}/requests`;
   const q = query(
-    collection(db, 'publicHotels', ownerUid, 'requests'),
-    where('hotelId', '==', ownerUid),
+    collection(db, 'publicHotels', safeOwnerUid, 'requests'),
+    where('hotelId', '==', safeOwnerUid),
     limit(30)
   );
   return onSnapshot(
@@ -378,6 +900,264 @@ export function subscribeIncomingPublicRequests(
     },
     (error) => {
       handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export type PublicStayPassStatus = 'en_cours' | 'termine' | 'annule';
+
+export interface PublicStayPass {
+  passId: string;
+  hotelId: string;
+  hotelName: string;
+  hotelPhone?: string;
+  stayId: string;
+  roomNumber: string;
+  roomName: string;
+  durationLabel: string;
+  startedAt: string;
+  endsAt: string;
+  rate1h: number;
+  rate2h: number;
+  rate3h: number;
+  amount: number;
+  depositAmount: number;
+  status: PublicStayPassStatus;
+  lastExtensionLabel?: string;
+  lastExtensionAmount?: number;
+}
+
+export interface GuestExtensionRequest {
+  id: string;
+  hotelId: string;
+  passId: string;
+  stayId: string;
+  roomNumber: string;
+  roomName: string;
+  addMinutes: number;
+  durationLabel: string;
+  extraAmount: number;
+  createdAt: string;
+}
+
+/** Builds the scannable QR tracking URL printed on the client receipt. */
+export function buildGuestStayUrl(params: {
+  hotelId?: string;
+  hotelName: string;
+  hotelPhone?: string;
+  stay: ActiveStay;
+  room?: SimpleRoom;
+}): string {
+  if (typeof window === 'undefined') return '';
+  const url = new URL(window.location.origin);
+  url.searchParams.set('suivi', '1');
+  if (params.hotelId && params.stay.guestToken) {
+    url.searchParams.set('h', sanitizeId(params.hotelId));
+    url.searchParams.set('p', sanitizeId(params.stay.guestToken));
+  }
+  // Compact non-PII fallback query params so countdown works even before cloud sync finishes
+  url.searchParams.set('r', params.stay.roomNumber);
+  url.searchParams.set('n', params.stay.roomName);
+  url.searchParams.set('hn', params.hotelName);
+  if (params.hotelPhone) url.searchParams.set('hp', params.hotelPhone);
+  url.searchParams.set('st', params.stay.startedAt);
+  url.searchParams.set('en', params.stay.endsAt);
+  url.searchParams.set('d', params.stay.durationLabel);
+  url.searchParams.set('a', String(Math.max(0, Math.round(params.stay.amount))));
+  url.searchParams.set(
+    'dep',
+    String(
+      Math.max(
+        0,
+        Math.round(
+          params.stay.depositAmount !== undefined ? params.stay.depositAmount : params.stay.amount
+        )
+      )
+    )
+  );
+  if (params.room) {
+    url.searchParams.set('r1', String(Math.max(0, Math.round(params.room.rate1h))));
+    url.searchParams.set('r2', String(Math.max(0, Math.round(params.room.rate2h))));
+    url.searchParams.set('r3', String(Math.max(0, Math.round(params.room.rate3h))));
+  }
+  return url.toString();
+}
+
+/** Publishes/updates the non-PII public stay pass linked to the receipt QR code. */
+export async function publishPublicStayPass(
+  ownerUid: string,
+  stay: ActiveStay,
+  settings: SimpleSettings,
+  room: SimpleRoom | undefined,
+  status: PublicStayPassStatus = 'en_cours'
+): Promise<void> {
+  if (!stay.guestToken) return;
+  const safeHotelId = sanitizeId(ownerUid);
+  const safePassId = sanitizeId(stay.guestToken);
+  const safeStayId = sanitizeId(stay.id);
+  if (!safeHotelId || !safePassId || !safeStayId) return;
+  const path = `publicHotels/${safeHotelId}/stayPasses/${safePassId}`;
+  try {
+    const rate1h = Math.max(0, Math.round(room?.rate1h || 0));
+    const rate2h = Math.max(0, Math.round(room?.rate2h || rate1h * 1.8));
+    const rate3h = Math.max(0, Math.round(room?.rate3h || rate1h * 2.5));
+    const payload: Record<string, unknown> = {
+      passId: safePassId,
+      hotelId: safeHotelId,
+      hotelName: (settings.hotelName || "L'Écrin").slice(0, 80),
+      stayId: safeStayId,
+      roomNumber: (stay.roomNumber || '1').slice(0, 16),
+      roomName: (stay.roomName || 'Chambre').slice(0, 120),
+      durationLabel: (stay.durationLabel || '1 h').slice(0, 120),
+      startedAt: stay.startedAt.slice(0, 64),
+      endsAt: stay.endsAt.slice(0, 64),
+      rate1h,
+      rate2h,
+      rate3h,
+      amount: Math.max(0, Math.min(100000000, Math.round(stay.amount || 0))),
+      depositAmount: Math.max(
+        0,
+        Math.min(
+          100000000,
+          Math.round(stay.depositAmount !== undefined ? stay.depositAmount : stay.amount || 0)
+        )
+      ),
+      status,
+      updatedAt: serverTimestamp(),
+    };
+    if (settings.hotelPhone) payload.hotelPhone = settings.hotelPhone.slice(0, 32);
+    if (stay.lastGuestExtensionLabel) {
+      payload.lastExtensionLabel = stay.lastGuestExtensionLabel.slice(0, 40);
+    }
+    if (typeof stay.lastGuestExtensionAmount === 'number') {
+      payload.lastExtensionAmount = Math.max(
+        0,
+        Math.min(100000000, Math.round(stay.lastGuestExtensionAmount))
+      );
+    }
+    await setDoc(doc(db, 'publicHotels', safeHotelId, 'stayPasses', safePassId), payload);
+  } catch {
+    // Gracefully skip if updated firestore.rules are not yet deployed
+    void path;
+  }
+}
+
+/** Real-time guest subscription to their own receipt QR stay pass (no sign-in required). */
+export function subscribePublicStayPass(
+  hotelId: string,
+  passId: string,
+  onUpdate: (pass: PublicStayPass | null) => void,
+  onError?: () => void
+): () => void {
+  const safeHotelId = sanitizeId(hotelId);
+  const safePassId = sanitizeId(passId);
+  if (!safeHotelId || !safePassId) {
+    onUpdate(null);
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, 'publicHotels', safeHotelId, 'stayPasses', safePassId),
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(null);
+        return;
+      }
+      const d = snap.data();
+      onUpdate({
+        passId: String(d.passId || safePassId),
+        hotelId: String(d.hotelId || safeHotelId),
+        hotelName: String(d.hotelName || "L'Écrin"),
+        ...(d.hotelPhone ? { hotelPhone: String(d.hotelPhone) } : {}),
+        stayId: String(d.stayId || ''),
+        roomNumber: String(d.roomNumber || ''),
+        roomName: String(d.roomName || ''),
+        durationLabel: String(d.durationLabel || '1 h'),
+        startedAt: String(d.startedAt || new Date().toISOString()),
+        endsAt: String(d.endsAt || new Date().toISOString()),
+        rate1h: Number(d.rate1h) || 0,
+        rate2h: Number(d.rate2h) || 0,
+        rate3h: Number(d.rate3h) || 0,
+        amount: Number(d.amount) || 0,
+        depositAmount: Number(d.depositAmount) || 0,
+        status: (['en_cours', 'termine', 'annule'].includes(d.status)
+          ? d.status
+          : 'en_cours') as PublicStayPassStatus,
+        ...(d.lastExtensionLabel ? { lastExtensionLabel: String(d.lastExtensionLabel) } : {}),
+        ...(typeof d.lastExtensionAmount === 'number'
+          ? { lastExtensionAmount: Number(d.lastExtensionAmount) }
+          : {}),
+      });
+    },
+    () => {
+      onError?.();
+    }
+  );
+}
+
+/** Submits a self-service time extension request from the guest's receipt QR page. */
+export async function submitGuestExtensionRequest(
+  req: Omit<GuestExtensionRequest, 'createdAt'>
+): Promise<void> {
+  const safeHotelId = sanitizeId(req.hotelId);
+  const safeReqId = sanitizeId(req.id);
+  const safePassId = sanitizeId(req.passId);
+  const safeStayId = sanitizeId(req.stayId);
+  const path = `publicHotels/${safeHotelId}/extensionRequests/${safeReqId}`;
+  try {
+    await setDoc(doc(db, 'publicHotels', safeHotelId, 'extensionRequests', safeReqId), {
+      id: safeReqId,
+      hotelId: safeHotelId,
+      passId: safePassId,
+      stayId: safeStayId,
+      roomNumber: (req.roomNumber || '1').slice(0, 16),
+      roomName: (req.roomName || 'Chambre').slice(0, 120),
+      addMinutes: Math.max(15, Math.min(720, Math.round(req.addMinutes))),
+      durationLabel: (req.durationLabel || '+1 h').slice(0, 40),
+      extraAmount: Math.max(0, Math.min(50000000, Math.round(req.extraAmount))),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+/** Admin listener for incoming guest extension requests sent from receipt QR codes. */
+export function subscribeIncomingExtensionRequests(
+  ownerUid: string,
+  onIncoming: (requests: GuestExtensionRequest[]) => void
+): () => void {
+  const safeOwnerUid = sanitizeId(ownerUid);
+  const q = query(
+    collection(db, 'publicHotels', safeOwnerUid, 'extensionRequests'),
+    where('hotelId', '==', safeOwnerUid),
+    limit(30)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      if (snap.empty) return;
+      const incoming: GuestExtensionRequest[] = [];
+      for (const docSnap of snap.docs) {
+        const d = docSnap.data();
+        incoming.push({
+          id: String(d.id || docSnap.id),
+          hotelId: String(d.hotelId || safeOwnerUid),
+          passId: String(d.passId || ''),
+          stayId: String(d.stayId || ''),
+          roomNumber: String(d.roomNumber || ''),
+          roomName: String(d.roomName || ''),
+          addMinutes: Math.max(15, Math.min(720, Number(d.addMinutes) || 60)),
+          durationLabel: String(d.durationLabel || '+1 h'),
+          extraAmount: Math.max(0, Number(d.extraAmount) || 0),
+          createdAt: new Date().toISOString(),
+        });
+        // Delete after reading so each extension is applied exactly once
+        deleteDoc(docSnap.ref).catch(() => {});
+      }
+      if (incoming.length > 0) onIncoming(incoming);
+    },
+    () => {
+      // Gracefully ignore when updated firestore.rules are not yet deployed
     }
   );
 }

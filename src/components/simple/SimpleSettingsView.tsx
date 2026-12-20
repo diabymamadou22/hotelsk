@@ -1,8 +1,10 @@
 import React, { useRef, useState } from 'react';
 import {
   Bell,
+  Check,
   Cloud,
   CloudOff,
+  Copy,
   Download,
   FileText,
   Lock,
@@ -11,7 +13,9 @@ import {
   RotateCcw,
   Trash2,
   Upload,
+  UserCheck,
   Users,
+  UserX,
   Volume2,
 } from 'lucide-react';
 import {
@@ -20,6 +24,7 @@ import {
   stopContinuousAlarm,
   unlockAudio,
 } from '../../lib/alarmSound';
+import { HotelMember, buildHotelShareUrl } from '../../lib/cloudSync';
 import { CustomGalleryImage, createCustomImageEntry } from '../../lib/customGallery';
 import { formatDateTime, formatFCFA, safeId } from '../../lib/format';
 import { changePin, hashPin, isValidPinFormat } from '../../lib/pinAuth';
@@ -34,6 +39,7 @@ import {
   formatFneReference,
   formatSequentialReceiptNumber,
 } from '../../lib/simpleStore';
+import { InstallAppSettingsCard } from './InstallAppBanner';
 
 function SwitchToggle({
   checked,
@@ -71,6 +77,10 @@ export function SimpleSettingsView({
   isManager,
   cloudUserEmail,
   cloudSyncing,
+  cloudLiveActive,
+  cloudHotelId,
+  cloudIsOwner,
+  cloudMembers,
   resolveUrl,
   onUpdateSettings,
   onOpenNewRoom,
@@ -85,6 +95,8 @@ export function SimpleSettingsView({
   onCloudSignOut,
   onCloudPush,
   onCloudPull,
+  onApproveMember,
+  onRemoveMember,
   onExportBackup,
   onImportBackup,
   onResetDemo,
@@ -96,6 +108,10 @@ export function SimpleSettingsView({
   isManager: boolean;
   cloudUserEmail: string | null;
   cloudSyncing: boolean;
+  cloudLiveActive: boolean;
+  cloudHotelId: string | null;
+  cloudIsOwner: boolean;
+  cloudMembers: HotelMember[];
   resolveUrl: (url?: string) => string | undefined;
   onUpdateSettings: (patch: Partial<SimpleSettings>) => void;
   onOpenNewRoom: () => void;
@@ -113,6 +129,8 @@ export function SimpleSettingsView({
   onCloudSignOut: () => void;
   onCloudPush: () => void;
   onCloudPull: () => void;
+  onApproveMember: (member: HotelMember, role: 'reception' | 'gerant') => void;
+  onRemoveMember: (memberUid: string) => void;
   onExportBackup: () => void;
   onImportBackup: (rawJson: string) => boolean;
   onResetDemo: () => void;
@@ -123,6 +141,7 @@ export function SimpleSettingsView({
   const [pinMsg, setPinMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [confirmResetDemo, setConfirmResetDemo] = useState(false);
   const [confirmDeleteRoomId, setConfirmDeleteRoomId] = useState<string | null>(null);
+  const [copiedShareLink, setCopiedShareLink] = useState(false);
 
   // Staff member form
   const [staffName, setStaffName] = useState('');
@@ -132,6 +151,20 @@ export function SimpleSettingsView({
 
   const logoFileRef = useRef<HTMLInputElement | null>(null);
   const backupFileRef = useRef<HTMLInputElement | null>(null);
+
+  const shareUrl = cloudHotelId ? buildHotelShareUrl(cloudHotelId) : '';
+
+  const handleCopyShareUrl = async () => {
+    if (!shareUrl) return;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedShareLink(true);
+      onNotify('Lien multi-appareils copié.');
+      setTimeout(() => setCopiedShareLink(false), 2500);
+    } catch {
+      onNotify('Impossible de copier automatiquement.', 'warn');
+    }
+  };
 
   const handlePinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -222,22 +255,25 @@ export function SimpleSettingsView({
         </p>
       </div>
 
+      {/* Install as real mobile / desktop app */}
+      <InstallAppSettingsCard />
+
       {/* Real-time Cloud Sync */}
       <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="font-display text-xl font-semibold text-[#111827] inline-flex items-center gap-2">
               {cloudUserEmail ? (
-                <Cloud className="w-5 h-5 text-[#2563EB]" />
+                <Cloud className={`w-5 h-5 ${cloudLiveActive ? 'text-[#059669]' : 'text-[#2563EB]'}`} />
               ) : (
                 <CloudOff className="w-5 h-5 text-[#6B7280]" />
               )}
-              <span>Synchronisation en ligne & page client réelle</span>
+              <span>Synchronisation temps réel multi-appareils</span>
             </h2>
             <p className="text-xs text-[#6B7280] mt-0.5">
               {cloudUserEmail
-                ? `Connecté : ${cloudUserEmail}${settings.cloudLastSyncAt ? ` · Dernière synchro ${formatDateTime(settings.cloudLastSyncAt)}` : ''}`
-                : 'Connectez votre compte Google pour synchroniser plusieurs appareils et publier vos vraies chambres sur le lien public.'}
+                ? `${cloudLiveActive ? 'Synchro automatique active' : 'Connecté'} : ${cloudUserEmail}${settings.cloudLastSyncAt ? ` · Dernière mise à jour ${formatDateTime(settings.cloudLastSyncAt)}` : ''}`
+                : 'Connectez votre compte Google sur chaque appareil utilisant le même lien pour partager exactement les mêmes chambres, chronos, réservations et recettes en direct.'}
             </p>
           </div>
           {cloudUserEmail ? (
@@ -249,7 +285,7 @@ export function SimpleSettingsView({
                 className="h-9 px-3.5 rounded-xl bg-[#2563EB] text-white text-xs font-semibold hover:bg-[#1D4ED8] inline-flex items-center gap-1.5 disabled:opacity-50"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${cloudSyncing ? 'animate-spin' : ''}`} />
-                <span>Publier / Envoyer</span>
+                <span>Forcer l’envoi</span>
               </button>
               <button
                 type="button"
@@ -279,6 +315,98 @@ export function SimpleSettingsView({
             </button>
           )}
         </div>
+
+        {cloudUserEmail && shareUrl && (
+          <div className="pt-3 border-t border-[#F1F5F9] space-y-2">
+            <p className="text-xs font-medium text-[#374151]">
+              Lien partagé pour les autres appareils (même compte Google ou équipe autorisée)
+            </p>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                readOnly
+                value={shareUrl}
+                aria-label="Lien partagé multi-appareils"
+                className="flex-1 h-9 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-xs font-mono text-[#374151]"
+              />
+              <button
+                type="button"
+                onClick={handleCopyShareUrl}
+                className="h-9 px-3.5 rounded-xl border border-[#E5E7EB] bg-white text-xs font-semibold text-[#111827] hover:bg-[#F6F7F9] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                {copiedShareLink ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-[#059669]" />
+                    <span>Copié</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Copier le lien</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {cloudIsOwner && cloudMembers.length > 0 && (
+          <div className="pt-3 border-t border-[#F1F5F9] space-y-2.5">
+            <p className="text-xs font-semibold text-[#111827]">
+              Appareils / comptes Google associés ({cloudMembers.length})
+            </p>
+            <div className="divide-y divide-[#F1F5F9]">
+              {cloudMembers.map((m) => (
+                <div key={m.uid} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[#111827] truncate">{m.displayName}</p>
+                    <p className="text-[11px] text-[#6B7280] truncate">{m.email}</p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {m.role === 'pending' ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onApproveMember(m, 'reception')}
+                          className="h-8 px-2.5 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] text-[11px] font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE] inline-flex items-center gap-1"
+                        >
+                          <UserCheck className="w-3.5 h-3.5" />
+                          <span>Autoriser Réception</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onApproveMember(m, 'gerant')}
+                          className="h-8 px-2.5 rounded-lg bg-[#111827] text-white text-[11px] font-semibold hover:bg-[#1F2937]"
+                        >
+                          Gérant
+                        </button>
+                      </>
+                    ) : (
+                      <select
+                        value={m.role}
+                        onChange={(e) => onApproveMember(m, e.target.value as 'reception' | 'gerant')}
+                        aria-label={`Rôle de ${m.displayName}`}
+                        className="h-8 px-2 rounded-lg bg-[#F6F7F9] border border-[#E5E7EB] text-[11px] font-medium text-[#111827]"
+                      >
+                        <option value="reception">Réception</option>
+                        <option value="gerant">Gérant</option>
+                      </select>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onRemoveMember(m.uid)}
+                      title="Retirer l'accès"
+                      aria-label={`Retirer ${m.displayName}`}
+                      className="w-8 h-8 rounded-lg flex items-center justify-center text-[#6B7280] hover:text-[#DC2626] hover:bg-[#FEF2F2]"
+                    >
+                      <UserX className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Rooms management */}

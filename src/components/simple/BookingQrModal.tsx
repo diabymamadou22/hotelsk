@@ -73,7 +73,7 @@ export function BookingQrModal({
       aria-modal="true"
       aria-label="Fiche QR code de réservation"
     >
-      <div className="w-full max-w-sm bg-white border border-[#E5E7EB] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+      <div className="w-full max-w-sm bg-white border border-[#E5E7EB] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90dvh]">
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#E5E7EB] no-print">
           <h2 className="font-display text-lg font-semibold text-[#111827]">
             Fiche QR de réservation

@@ -15,13 +15,14 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
         manifest: {
           id: '/',
-          name: "L'Écrin — Gestion des Chambres de Passage",
+          name: "L'Écrin — Suivi des Chambres",
           short_name: "L'Écrin",
           description:
-            "Gestion hôtelière luxe nocturne : réservations temps réel, caisse Mobile Money & espèces, facturation électronique FNE, stocks multi-entrepôts et mode hors-ligne.",
-          theme_color: '#0B0B0D',
-          background_color: '#0B0B0D',
+            "Application temps réel pour suivre les séjours en chambres de passage avec chronomètre en direct, reçus QR code, prolongations client et alarmes automatiques.",
+          theme_color: '#F6F7F9',
+          background_color: '#F6F7F9',
           display: 'standalone',
+          display_override: ['standalone', 'minimal-ui'],
           start_url: '/',
           scope: '/',
           lang: 'fr',

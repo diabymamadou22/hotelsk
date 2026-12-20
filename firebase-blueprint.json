@@ -335,7 +335,7 @@
     },
     "HotelSyncItem": {
       "title": "HotelSyncItem",
-      "description": "Document synchronisé (chambre, séjour, réservation, historique, dépense, caisse, client) sous un hôtel privé.",
+      "description": "Document synchronisé (chambre, séjour, réservation, historique, dépense, caisse, client, personnel, journal) sous un hôtel privé.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -343,6 +343,21 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "ownerUid", "updatedAt"]
+    },
+    "HotelMember": {
+      "title": "HotelMember",
+      "description": "Membre autorisé (ou en attente) accédant en temps réel à un hôtel partagé.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hotelId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 180 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["pending", "reception", "gerant"] },
+        "requestedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "hotelId", "email", "displayName", "role", "requestedAt", "updatedAt"]
     },
     "PublicHotel": {
       "title": "PublicHotel",
@@ -398,6 +413,51 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "hotelId", "roomId", "roomNumber", "roomName", "guestName", "guestPhone", "arrivalAt", "durationMinutes", "durationLabel", "amount", "createdAt"]
+    },
+    "PublicStayPass": {
+      "title": "PublicStayPass",
+      "description": "Pass public non-PII lié au QR code du reçu client permettant de voir le décompte exact restant.",
+      "type": "object",
+      "properties": {
+        "passId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hotelId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hotelName": { "type": "string", "maxLength": 80 },
+        "hotelPhone": { "type": "string", "maxLength": 32 },
+        "stayId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomNumber": { "type": "string", "maxLength": 16 },
+        "roomName": { "type": "string", "maxLength": 120 },
+        "durationLabel": { "type": "string", "maxLength": 120 },
+        "startedAt": { "type": "string", "maxLength": 64 },
+        "endsAt": { "type": "string", "maxLength": 64 },
+        "rate1h": { "type": "number" },
+        "rate2h": { "type": "number" },
+        "rate3h": { "type": "number" },
+        "amount": { "type": "number" },
+        "depositAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["en_cours", "termine", "annule"] },
+        "lastExtensionLabel": { "type": "string", "maxLength": 40 },
+        "lastExtensionAmount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["passId", "hotelId", "hotelName", "stayId", "roomNumber", "roomName", "durationLabel", "startedAt", "endsAt", "rate1h", "rate2h", "rate3h", "amount", "depositAmount", "status", "updatedAt"]
+    },
+    "PublicExtensionRequest": {
+      "title": "PublicExtensionRequest",
+      "description": "Demande de prolongation de temps envoyée par le client depuis le QR code de son reçu.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hotelId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "passId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "stayId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomNumber": { "type": "string", "maxLength": 16 },
+        "roomName": { "type": "string", "maxLength": 120 },
+        "addMinutes": { "type": "number" },
+        "durationLabel": { "type": "string", "maxLength": 40 },
+        "extraAmount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "hotelId", "passId", "stayId", "roomNumber", "roomName", "addMinutes", "durationLabel", "extraAmount", "createdAt"]
     }
   },
   "firestore": {
@@ -425,8 +485,13 @@
     "/hotels/{ownerUid}/expenses/{expenseId}": { "schema": "HotelSyncItem", "description": "Dépenses synchronisées." },
     "/hotels/{ownerUid}/shifts/{shiftId}": { "schema": "HotelSyncItem", "description": "Sessions de caisse synchronisées." },
     "/hotels/{ownerUid}/clients/{clientId}": { "schema": "HotelSyncItem", "description": "Fiches clients / notes synchronisées." },
+    "/hotels/{ownerUid}/staff/{staffId}": { "schema": "HotelSyncItem", "description": "Membres du personnel (PIN) synchronisés." },
+    "/hotels/{ownerUid}/auditLog/{logId}": { "schema": "HotelSyncItem", "description": "Journal d'activité synchronisé." },
+    "/hotels/{ownerUid}/members/{memberUid}": { "schema": "HotelMember", "description": "Appareils / comptes Google autorisés pour la synchro temps réel." },
     "/publicHotels/{hotelId}": { "schema": "PublicHotel", "description": "Vitrine publique non-PII d'un hôtel." },
     "/publicHotels/{hotelId}/rooms/{roomId}": { "schema": "PublicHotelRoom", "description": "Catalogue public des chambres et tarifs horaires." },
-    "/publicHotels/{hotelId}/requests/{requestId}": { "schema": "PublicBookingRequest", "description": "Demandes de réservation soumises par les clients." }
+    "/publicHotels/{hotelId}/requests/{requestId}": { "schema": "PublicBookingRequest", "description": "Demandes de réservation soumises par les clients." },
+    "/publicHotels/{hotelId}/stayPasses/{passId}": { "schema": "PublicStayPass", "description": "Pass de suivi en direct du temps restant (accès par jeton QR unique)." },
+    "/publicHotels/{hotelId}/extensionRequests/{requestId}": { "schema": "PublicExtensionRequest", "description": "Ajouts de temps demandés par les clients via le QR code du reçu." }
   }
 }

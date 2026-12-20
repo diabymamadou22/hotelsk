@@ -182,7 +182,7 @@ export function CheckInDialog({
       role="dialog"
       aria-modal="true"
     >
-      <div className="w-full max-w-md bg-white border border-[#E5E7EB] rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[92vh] overflow-y-auto">
+      <div className="w-full max-w-md bg-white border border-[#E5E7EB] rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[90dvh] overflow-y-auto app-scroll pb-safe-modal">
         <div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-[#E5E7EB]">
           <div>
             <h2 className="font-display text-xl font-semibold text-[#111827] tracking-tight">

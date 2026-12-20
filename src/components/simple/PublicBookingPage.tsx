@@ -201,9 +201,9 @@ export function PublicBookingPage({
   };
 
   return (
-    <div className="min-h-screen bg-[#F6F7F9] text-[#111827] flex flex-col">
-      <header className="sticky top-0 z-30 h-16 bg-white/95 backdrop-blur-md border-b border-[#E5E7EB]">
-        <div className="max-w-5xl h-full mx-auto px-4 sm:px-6 flex items-center justify-between gap-4">
+    <div className="h-[100dvh] w-full bg-[#F6F7F9] text-[#111827] flex flex-col overflow-hidden">
+      <header className="shrink-0 z-30 pt-safe px-safe bg-white/95 backdrop-blur-md border-b border-[#E5E7EB]">
+        <div className="max-w-5xl h-14 sm:h-16 mx-auto px-4 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             {logoSrc && (
               <img
@@ -241,7 +241,8 @@ export function PublicBookingPage({
         </div>
       </header>
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-8 space-y-8">
+      <main className="flex-1 min-h-0 overflow-y-auto app-scroll px-safe pb-safe w-full">
+        <div className="max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-8">
         <section className="space-y-2 max-w-2xl">
           <h1 className="font-display text-3xl sm:text-4xl font-bold text-[#111827] tracking-tight">
             Choisissez votre chambre
@@ -327,6 +328,7 @@ export function PublicBookingPage({
               })}
           </section>
         )}
+        </div>
       </main>
 
       {selectedRoom && (
@@ -335,7 +337,7 @@ export function PublicBookingPage({
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md bg-white border border-[#E5E7EB] rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[92vh] overflow-y-auto">
+          <div className="w-full max-w-md bg-white border border-[#E5E7EB] rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[90dvh] overflow-y-auto app-scroll pb-safe-modal">
             <div className="flex items-center justify-between px-5 py-4 border-b border-[#E5E7EB]">
               <div className="min-w-0">
                 <h2 className="font-display text-xl font-semibold text-[#111827] truncate">

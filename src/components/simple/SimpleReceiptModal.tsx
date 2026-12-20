@@ -30,6 +30,8 @@ export interface ReceiptData {
   clientNcc?: string;
   cashierName?: string;
   statusLabel: 'En cours' | 'Terminé';
+  /** Scannable live countdown & time-extension URL encoded as QR code on the receipt. */
+  guestPassUrl?: string;
 }
 
 export function SimpleReceiptModal({
@@ -45,6 +47,7 @@ export function SimpleReceiptModal({
 }) {
   const [copied, setCopied] = useState(false);
   const [fneQrUrl, setFneQrUrl] = useState<string | null>(null);
+  const [guestQrUrl, setGuestQrUrl] = useState<string | null>(null);
 
   const fneActive = Boolean(settings.fne?.enabled && receipt?.fneReference);
   const fneTaxRate = settings.fne?.taxRatePercent ?? 0;
@@ -101,6 +104,27 @@ export function SimpleReceiptModal({
     receiptInvoiceType,
   ]);
 
+  const guestPassUrl =
+    receipt?.statusLabel === 'En cours' ? receipt.guestPassUrl || '' : '';
+
+  useEffect(() => {
+    if (!guestPassUrl) {
+      setGuestQrUrl(null);
+      return;
+    }
+    let active = true;
+    QRCode.toDataURL(guestPassUrl, { width: 156, margin: 1 })
+      .then((url) => {
+        if (active) setGuestQrUrl(url);
+      })
+      .catch(() => {
+        if (active) setGuestQrUrl(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [guestPassUrl]);
+
   useEffect(() => {
     if (!receipt) return;
     const onAfterPrint = () => {
@@ -151,6 +175,7 @@ export function SimpleReceiptModal({
       ? `Wi-Fi : ${settings.wifiName || '—'}${settings.wifiPassword ? ` / Code : ${settings.wifiPassword}` : ''}`
       : '',
     settings.hotelPhone ? `Contact : ${settings.hotelPhone}` : '',
+    guestPassUrl ? `Suivre le temps restant / prolonger : ${guestPassUrl}` : '',
     footerText.split('\n')[0] || '',
   ]
     .filter(Boolean)
@@ -174,7 +199,7 @@ export function SimpleReceiptModal({
       aria-modal="true"
       aria-label="Reçu client"
     >
-      <div className="w-full max-w-sm bg-white border border-[#E5E7EB] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+      <div className="w-full max-w-sm bg-white border border-[#E5E7EB] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90dvh]">
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#E5E7EB] no-print">
           <h2 className="font-display text-lg font-semibold text-[#111827]">Reçu client (80mm)</h2>
           <button
@@ -331,6 +356,22 @@ export function SimpleReceiptModal({
                 </>
               )}
             </div>
+
+            {guestQrUrl && (
+              <div className="border-t border-dashed border-[#CBD5E1] py-2.5 text-center space-y-1">
+                <img
+                  src={guestQrUrl}
+                  alt="QR code temps restant client"
+                  className="w-28 h-28 mx-auto border border-[#E5E7EB] rounded-lg p-1 bg-white"
+                />
+                <p className="text-[10px] font-semibold text-[#111827]">
+                  Temps restant &amp; prolongation
+                </p>
+                <p className="text-[9px] text-[#4B5563]">
+                  Scannez pour voir le décompte exact ou ajouter du temps
+                </p>
+              </div>
+            )}
 
             {fneQrUrl && (
               <div className="border-t border-dashed border-[#CBD5E1] py-2.5 text-center space-y-1">

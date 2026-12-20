@@ -137,7 +137,7 @@ export function RoomEditorModal({
       aria-modal="true"
       aria-label={room ? `Modifier Chambre ${room.number}` : 'Ajouter une chambre'}
     >
-      <div className="w-full max-w-lg bg-white border border-[#E5E7EB] rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[92vh] overflow-y-auto">
+      <div className="w-full max-w-lg bg-white border border-[#E5E7EB] rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[90dvh] overflow-y-auto app-scroll pb-safe-modal">
         <div className="flex items-center justify-between px-5 py-4 border-b border-[#E5E7EB]">
           <h3 className="font-display text-xl font-semibold text-[#111827]">
             {room ? `Modifier Chambre ${room.number}` : 'Nouvelle chambre'}
