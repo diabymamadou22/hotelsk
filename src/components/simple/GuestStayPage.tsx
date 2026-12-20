@@ -53,7 +53,7 @@ function readFallbackPassFromUrl(): PublicStayPass | null {
   return {
     passId,
     hotelId,
-    hotelName: p.get('hn') || "L'Écrin",
+    hotelName: p.get('hn') || 'HOTEL ESCAL',
     ...(p.get('hp') ? { hotelPhone: p.get('hp') || undefined } : {}),
     stayId: '',
     roomNumber,
@@ -231,7 +231,12 @@ export function GuestStayPage() {
     <div className="min-h-[100dvh] bg-[#F6F7F9] text-[#111827] py-3 px-2.5 pt-safe pb-safe px-safe flex flex-col items-center">
       <div className="w-full max-w-md space-y-2.5">
         {/* Header */}
-        <div className="text-center">
+        <div className="flex flex-col items-center gap-1 text-center">
+          <img
+            src="/pwa-192x192.png"
+            alt={pass.hotelName}
+            className="w-10 h-10 rounded-full object-cover shadow-xs"
+          />
           <p className="font-display text-xl font-bold tracking-tight text-[#111827]">
             {pass.hotelName}
           </p>

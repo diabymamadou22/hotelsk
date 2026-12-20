@@ -127,7 +127,7 @@ function stableJson(value: unknown): string {
 
 function extractWorkspaceFields(settings: SimpleSettings) {
   return {
-    hotelName: (settings.hotelName || "L'Écrin").slice(0, 80),
+    hotelName: (settings.hotelName || 'HOTEL ESCAL').slice(0, 80),
     hotelPhone: (settings.hotelPhone || '').slice(0, 32),
     hotelAddress: (settings.hotelAddress || '').slice(0, 140),
     wifiName: (settings.wifiName || '').slice(0, 60),
@@ -143,7 +143,7 @@ function extractWorkspaceFields(settings: SimpleSettings) {
 function extractPublicHotelFields(hotelId: string, settings: SimpleSettings) {
   return {
     hotelId,
-    hotelName: (settings.hotelName || "L'Écrin").slice(0, 80),
+    hotelName: (settings.hotelName || 'HOTEL ESCAL').slice(0, 80),
     hotelPhone: (settings.hotelPhone || '').slice(0, 32),
     hotelAddress: (settings.hotelAddress || '').slice(0, 140),
   };
@@ -502,7 +502,7 @@ export async function pullHotelWorkspace(ownerUid: string): Promise<Partial<Simp
       clients,
       ...(staff.length > 0 ? { staff } : {}),
       settings: {
-        hotelName: String(ws.hotelName || "L'Écrin"),
+        hotelName: String(ws.hotelName || 'HOTEL ESCAL'),
         hotelPhone: String(ws.hotelPhone || ''),
         hotelAddress: String(ws.hotelAddress || ''),
         wifiName: String(ws.wifiName || ''),
@@ -555,7 +555,7 @@ export function subscribeHotelWorkspace(
         }
         const ws = snap.data();
         const normalized = extractWorkspaceFields({
-          hotelName: String(ws.hotelName || "L'Écrin"),
+          hotelName: String(ws.hotelName || 'HOTEL ESCAL'),
           hotelPhone: String(ws.hotelPhone || ''),
           hotelAddress: String(ws.hotelAddress || ''),
           wifiName: String(ws.wifiName || ''),
@@ -819,7 +819,7 @@ export async function fetchPublicHotelCatalog(hotelId: string): Promise<PublicHo
 
     return {
       hotelId: safeId,
-      hotelName: String(h.hotelName || "L'Écrin"),
+      hotelName: String(h.hotelName || 'HOTEL ESCAL'),
       hotelPhone: String(h.hotelPhone || ''),
       hotelAddress: String(h.hotelAddress || ''),
       rooms,
@@ -1004,7 +1004,7 @@ export async function publishPublicStayPass(
     const payload: Record<string, unknown> = {
       passId: safePassId,
       hotelId: safeHotelId,
-      hotelName: (settings.hotelName || "L'Écrin").slice(0, 80),
+      hotelName: (settings.hotelName || 'HOTEL ESCAL').slice(0, 80),
       stayId: safeStayId,
       roomNumber: (stay.roomNumber || '1').slice(0, 16),
       roomName: (stay.roomName || 'Chambre').slice(0, 120),
@@ -1066,7 +1066,7 @@ export function subscribePublicStayPass(
       onUpdate({
         passId: String(d.passId || safePassId),
         hotelId: String(d.hotelId || safeHotelId),
-        hotelName: String(d.hotelName || "L'Écrin"),
+        hotelName: String(d.hotelName || 'HOTEL ESCAL'),
         ...(d.hotelPhone ? { hotelPhone: String(d.hotelPhone) } : {}),
         stayId: String(d.stayId || ''),
         roomNumber: String(d.roomNumber || ''),

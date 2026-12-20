@@ -134,12 +134,17 @@ export function SimplePinGate({
       <div className="relative hidden lg:flex lg:col-span-7 overflow-hidden bg-[#E5E7EB]">
         <img
           src={BRAND_IMAGES.suiteChampagne}
-          alt="Suite L'Écrin"
+          alt={hotelName}
           referrerPolicy="no-referrer"
           className="w-full h-full object-cover"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-[#111827]/75 via-[#111827]/20 to-transparent" />
-        <div className="absolute inset-x-0 bottom-0 p-8 max-w-lg">
+        <div className="absolute inset-x-0 bottom-0 p-8 max-w-lg flex items-center gap-3.5">
+          <img
+            src="/pwa-192x192.png"
+            alt={hotelName}
+            className="w-14 h-14 rounded-full object-cover shadow-lg shrink-0"
+          />
           <h1 className="font-display text-4xl text-white font-semibold tracking-tight leading-tight">
             {hotelName}
           </h1>
@@ -148,7 +153,12 @@ export function SimplePinGate({
 
       {/* Right clean white keypad panel */}
       <div className="lg:col-span-5 flex flex-col justify-between px-4 sm:px-8 py-4 sm:py-8 pt-safe pb-safe px-safe bg-white lg:border-l border-[#E5E7EB]">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2.5">
+          <img
+            src="/pwa-192x192.png"
+            alt={hotelName}
+            className="w-9 h-9 rounded-full object-cover shrink-0 shadow-xs"
+          />
           <span className="font-display text-xl font-bold tracking-tight text-[#111827] whitespace-nowrap truncate">
             {hotelName}
           </span>

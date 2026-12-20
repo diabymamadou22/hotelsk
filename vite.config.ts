@@ -12,13 +12,13 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
+        includeAssets: ['favicon-64.png', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: "L'Écrin — Suivi des Chambres",
-          short_name: "L'Écrin",
+          name: 'HOTEL ESCAL',
+          short_name: 'HOTEL ESCAL',
           description:
-            "Application temps réel pour suivre les séjours en chambres de passage avec chronomètre en direct, reçus QR code, prolongations client et alarmes automatiques.",
+            'HOTEL ESCAL — Suivi en temps réel des chambres, chronomètres, reçus QR code et alertes automatiques.',
           theme_color: '#F6F7F9',
           background_color: '#F6F7F9',
           display: 'standalone',

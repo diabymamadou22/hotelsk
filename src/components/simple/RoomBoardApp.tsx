@@ -2095,13 +2095,18 @@ export function RoomBoardApp() {
       {/* Strict 3-zone Top Bar Contract — permanently pinned above scroll viewport */}
       <header className="shrink-0 z-30 pt-safe px-safe bg-white/95 backdrop-blur-md border-b border-[#E5E7EB] no-print">
         <div className="max-w-[1440px] h-12 sm:h-14 mx-auto px-2.5 sm:px-4 flex items-center justify-between gap-2 sm:gap-6">
-          {/* Zone 1: Brand wordmark only */}
+          {/* Zone 1: Brand icon + wordmark */}
           <button
             type="button"
             onClick={() => setTab('rooms')}
-            className="font-display text-base sm:text-xl font-bold tracking-tight text-[#111827] whitespace-nowrap truncate min-w-0 text-left"
+            className="inline-flex items-center gap-2 font-display text-base sm:text-xl font-bold tracking-tight text-[#111827] whitespace-nowrap truncate min-w-0 text-left"
           >
-            {state.settings.hotelName}
+            <img
+              src="/pwa-192x192.png"
+              alt={state.settings.hotelName}
+              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full object-cover shrink-0 shadow-xs"
+            />
+            <span className="truncate">{state.settings.hotelName}</span>
           </button>
 
           {/* Zone 2: 4 concise single-line text nav links */}

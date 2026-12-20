@@ -311,7 +311,7 @@ export interface SimpleState {
 const STORAGE_KEY = 'lecrin_simple_board_v1';
 
 export const DEFAULT_SIMPLE_SETTINGS: SimpleSettings = {
-  hotelName: "L'Écrin",
+  hotelName: 'HOTEL ESCAL',
   hotelPhone: '',
   hotelAddress: '',
   receiptLogoUrl: '',
@@ -594,7 +594,12 @@ function hydrateSimpleState(parsed: Partial<SimpleState>): SimpleState {
   const settings: SimpleSettings = {
     ...DEFAULT_SIMPLE_SETTINGS,
     ...(parsed.settings || {}),
-    hotelName: parsed.settings?.hotelName || DEFAULT_SIMPLE_SETTINGS.hotelName,
+    hotelName:
+      !parsed.settings?.hotelName ||
+      parsed.settings.hotelName === "L'Écrin" ||
+      parsed.settings.hotelName === 'L’Écrin'
+        ? DEFAULT_SIMPLE_SETTINGS.hotelName
+        : parsed.settings.hotelName,
     hotelPhone: parsed.settings?.hotelPhone ?? '',
     hotelAddress: parsed.settings?.hotelAddress ?? '',
     receiptLogoUrl: parsed.settings?.receiptLogoUrl ?? '',
