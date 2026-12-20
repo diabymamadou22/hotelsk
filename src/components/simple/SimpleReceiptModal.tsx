@@ -1,15 +1,17 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { Check, Copy, MessageCircle, Printer, Wifi, X } from 'lucide-react';
+import { Check, Copy, MessageCircle, Printer, QrCode, Wifi, X } from 'lucide-react';
 import { formatDateTime, formatFCFA, formatTimeShort } from '../../lib/format';
 import {
   FneInvoiceType,
   PaymentMethodSimple,
   SimpleSettings,
+  StayConsumption,
   buildWhatsAppHref,
   computeFneTaxBreakdown,
   formatPaymentLabel,
   getBalanceBreakdown,
+  sumConsumptions,
 } from '../../lib/simpleStore';
 
 export interface ReceiptData {
@@ -25,11 +27,14 @@ export interface ReceiptData {
   depositAmount?: number;
   paymentMethod?: PaymentMethodSimple;
   paymentDetail?: string;
+  paymentRef?: string;
   fneReference?: string;
   fneInvoiceType?: FneInvoiceType;
   clientNcc?: string;
   cashierName?: string;
   statusLabel: 'En cours' | 'Terminé';
+  /** Optional minibar drinks & extras included in amount. */
+  extras?: StayConsumption[];
   /** Scannable live countdown & time-extension URL encoded as QR code on the receipt. */
   guestPassUrl?: string;
 }
@@ -81,7 +86,7 @@ export function SimpleReceiptModal({
       receiptInvoiceType,
     ].join('|');
     let active = true;
-    QRCode.toDataURL(payload, { width: 120, margin: 1 })
+    QRCode.toDataURL(payload, { width: 132, margin: 1, color: { dark: '#111827', light: '#FFFFFF' } })
       .then((url) => {
         if (active) setFneQrUrl(url);
       })
@@ -113,7 +118,11 @@ export function SimpleReceiptModal({
       return;
     }
     let active = true;
-    QRCode.toDataURL(guestPassUrl, { width: 156, margin: 1 })
+    QRCode.toDataURL(guestPassUrl, {
+      width: 176,
+      margin: 1,
+      color: { dark: '#0B0D11', light: '#FFFFFF' },
+    })
       .then((url) => {
         if (active) setGuestQrUrl(url);
       })
@@ -140,6 +149,8 @@ export function SimpleReceiptModal({
   if (!receipt) return null;
 
   const { paid, remaining } = getBalanceBreakdown(receipt.amount, receipt.depositAmount);
+  const extrasTotal = sumConsumptions(receipt.extras);
+  const roomSubtotal = Math.max(0, receipt.amount - extrasTotal);
   const logoSrc = resolveUrl ? resolveUrl(settings.receiptLogoUrl) : settings.receiptLogoUrl;
   const wifiName = (settings.wifiName || '').trim();
   const wifiPassword = (settings.wifiPassword || '').trim();
@@ -166,16 +177,22 @@ export function SimpleReceiptModal({
     `Durée : ${receipt.durationLabel}`,
     `Entrée : ${formatTimeShort(receipt.startedAt)}`,
     `Sortie prévue : ${formatTimeShort(receipt.endedAt)}`,
+    receipt.extras && receipt.extras.length > 0
+      ? `Extras : ${receipt.extras
+          .map((e) => `${e.qty}× ${e.name} (${formatFCFA(e.unitPrice * e.qty)})`)
+          .join(', ')}`
+      : '',
     fneActive && fneTax
       ? `HT : ${formatFCFA(fneTax.ht)} · TVA ${fneTax.taxRatePercent}% : ${formatFCFA(fneTax.tva)} · TTC : ${formatFCFA(fneTax.ttc)} (${paymentDisplay})`
       : `Total : ${formatFCFA(receipt.amount)} (${paymentDisplay})`,
+    receipt.paymentRef ? `Réf. transaction : ${receipt.paymentRef}` : '',
     remaining > 0 ? `Payé / Acompte : ${formatFCFA(paid)} · Reste : ${formatFCFA(remaining)}` : '',
     receipt.cashierName ? `Servi par : ${receipt.cashierName}` : '',
     hasWifi
       ? `Wi-Fi : ${settings.wifiName || '—'}${settings.wifiPassword ? ` / Code : ${settings.wifiPassword}` : ''}`
       : '',
     settings.hotelPhone ? `Contact : ${settings.hotelPhone}` : '',
-    guestPassUrl ? `Suivre le temps restant / prolonger : ${guestPassUrl}` : '',
+    guestPassUrl ? `Suivre votre temps restant & prolonger : ${guestPassUrl}` : '',
     footerText.split('\n')[0] || '',
   ]
     .filter(Boolean)
@@ -194,226 +211,290 @@ export function SimpleReceiptModal({
   return (
     <div
       id="printable-receipt-portal"
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-[#111827]/60 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-[#0B0D11]/75 backdrop-blur-sm p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Reçu client"
     >
-      <div className="w-full max-w-sm bg-white border border-[#E5E7EB] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90dvh]">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#E5E7EB] no-print">
-          <h2 className="font-display text-lg font-semibold text-[#111827]">Reçu client (80mm)</h2>
+      <div className="w-full max-w-[410px] bg-[#14171E] sm:border border-white/10 rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[94dvh] pb-safe-modal">
+        {/* Modal Header (no-print) */}
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10 no-print">
+          <div>
+            <h2 className="font-display text-base font-semibold text-[#F8F6F1]">
+              {fneActive ? 'Facture normalisée (FNE)' : 'Reçu client'}
+            </h2>
+            <p className="text-[11px] text-[#B8AEA0] tabular-nums">
+              {receipt.receiptNumber} · Format 80mm prêt à imprimer
+            </p>
+          </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Fermer"
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-[#6B7280] hover:bg-[#F6F7F9]"
+            className="w-10 h-10 rounded-xl flex items-center justify-center text-[#B8AEA0] hover:text-white hover:bg-white/10 transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Printable 80mm-ready receipt body */}
-        <div className="overflow-y-auto p-4 bg-[#F9FAFB]">
+        {/* Printable 80mm-ready luxury hotel folio receipt */}
+        <div className="overflow-y-auto app-scroll p-3.5 sm:p-5 bg-[#0D1016] print:p-0 print:bg-white">
           <div
             id="printable-receipt"
-            className="bg-white border border-dashed border-[#CBD5E1] rounded-xl p-4 font-mono text-[11px] text-[#111827] leading-snug"
+            className="bg-white rounded-2xl overflow-hidden shadow-[0_18px_48px_rgba(0,0,0,0.45)] border border-[#E5DCCB] text-[#111827] print:rounded-none print:shadow-none print:border-0"
           >
-            <div className="text-center pb-2.5 border-b border-dashed border-[#CBD5E1]">
-              {logoSrc && (
-                <img
-                  src={logoSrc}
-                  alt={settings.hotelName}
-                  referrerPolicy="no-referrer"
-                  className="max-h-12 max-w-[140px] object-contain mx-auto mb-1.5"
-                />
-              )}
-              <p className="font-display text-lg font-bold text-[#111827] tracking-tight">
-                {settings.hotelName}
-              </p>
-              {settings.hotelAddress && (
-                <p className="text-[10px] text-[#4B5563] mt-0.5">{settings.hotelAddress}</p>
-              )}
-              {settings.hotelPhone && (
-                <p className="text-[10px] text-[#4B5563]">Tél : {settings.hotelPhone}</p>
-              )}
-              {fneActive && (
-                <div className="text-[9px] text-[#4B5563] mt-1 space-y-0.5">
-                  {settings.fne.ncc && <p>NCC : {settings.fne.ncc}</p>}
-                  {settings.fne.rccm && <p>RCCM : {settings.fne.rccm}</p>}
-                  <p>
-                    {settings.fne.regimeFiscal} · {settings.fne.pointOfSale}
+            {/* Subtle champagne accent bar on screen; hidden on thermal print */}
+            <div className="h-1.5 w-full bg-gradient-to-r from-[#0B0D11] via-[#D6B478] to-[#0B0D11] no-print" />
+
+            <div className="px-5 py-5 print:px-1 print:py-2 space-y-4">
+              {/* Brand header */}
+              <div className="text-center space-y-1 pb-3.5 border-b border-[#E7E2D8] print:border-dashed print:border-black">
+                {logoSrc && (
+                  <img
+                    src={logoSrc}
+                    alt={settings.hotelName}
+                    referrerPolicy="no-referrer"
+                    className="max-h-12 max-w-[140px] object-contain mx-auto mb-2"
+                  />
+                )}
+                <p className="font-display text-xl font-bold tracking-tight text-[#0B0D11] leading-none">
+                  {settings.hotelName}
+                </p>
+                {(settings.hotelAddress || settings.hotelPhone) && (
+                  <p className="text-[11px] text-[#5B554C] print:text-black leading-snug pt-0.5">
+                    {[settings.hotelAddress, settings.hotelPhone ? `Tél : ${settings.hotelPhone}` : '']
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                )}
+                {fneActive && (
+                  <div className="text-[10px] font-mono text-[#5B554C] print:text-black pt-0.5 space-y-0.5">
+                    {settings.fne.ncc && <p>NCC : {settings.fne.ncc}</p>}
+                    {settings.fne.rccm && <p>RCCM : {settings.fne.rccm}</p>}
+                    <p>
+                      {settings.fne.regimeFiscal} · {settings.fne.pointOfSale}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* Document identity + room spotlight */}
+              <div className="flex items-start justify-between gap-2 text-xs">
+                <div>
+                  <p className="font-semibold text-[#0B0D11]">
+                    {fneActive ? 'Facture FNE' : 'Reçu de séjour'}
+                  </p>
+                  <p className="text-[11px] text-[#6B7280] print:text-black tabular-nums">
+                    {formatDateTime(receipt.startedAt)}
                   </p>
                 </div>
-              )}
-              <p className="text-[10px] uppercase tracking-widest text-[#6B7280] mt-1.5 font-semibold">
-                {fneActive ? 'Facture Normalisée (FNE)' : 'Reçu de séjour'}
-              </p>
-            </div>
-
-            <div className="py-2.5 space-y-1 border-b border-dashed border-[#CBD5E1] tabular-nums">
-              <div className="flex justify-between gap-2">
-                <span className="text-[#6B7280]">N°</span>
-                <span className="font-semibold">{receipt.receiptNumber}</span>
+                <div className="text-right font-mono tabular-nums">
+                  <p className="font-bold text-[#0B0D11]">{receipt.receiptNumber}</p>
+                  {fneActive && receipt.fneReference && (
+                    <p className="text-[10px] text-[#5B554C] print:text-black">
+                      {receipt.fneReference} · {receipt.fneInvoiceType || settings.fne.defaultInvoiceType}
+                    </p>
+                  )}
+                </div>
               </div>
-              {fneActive && receipt.fneReference && (
-                <>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[#6B7280]">Réf. FNE</span>
-                    <span className="font-semibold text-[10px]">{receipt.fneReference}</span>
+
+              {/* Room & Time Schedule Block */}
+              <div className="rounded-xl bg-[#FAF8F4] border border-[#E8DFCE] p-3.5 print:bg-white print:border-y print:border-x-0 print:border-dashed print:border-black print:rounded-none space-y-2.5">
+                <div className="flex items-baseline justify-between gap-2">
+                  <p className="font-display text-base font-bold text-[#0B0D11] truncate">
+                    Ch. {receipt.roomNumber} · {receipt.roomName}
+                  </p>
+                  <span className="text-xs font-semibold text-[#8B6A33] print:text-black whitespace-nowrap shrink-0 tabular-nums">
+                    {receipt.durationLabel}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#EAE2D3] print:border-dashed print:border-black tabular-nums">
+                  <div>
+                    <p className="text-[10px] text-[#6B7280] print:text-black">Entrée</p>
+                    <p className="font-mono text-sm font-bold text-[#0B0D11]">
+                      {formatTimeShort(receipt.startedAt)}
+                    </p>
                   </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[#6B7280]">Type</span>
-                    <span className="font-semibold">
-                      {receipt.fneInvoiceType || settings.fne.defaultInvoiceType}
+                  <div className="text-right">
+                    <p className="text-[10px] text-[#6B7280] print:text-black">
+                      {receipt.statusLabel === 'Terminé' ? 'Sortie' : 'Sortie prévue'}
+                    </p>
+                    <p className="font-mono text-sm font-bold text-[#0B0D11]">
+                      {formatTimeShort(receipt.endedAt)}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Guest & payment metadata */}
+              <div className="space-y-1.5 text-xs tabular-nums pb-3 border-b border-[#E7E2D8] print:border-dashed print:border-black">
+                <div className="flex justify-between gap-3">
+                  <span className="text-[#6B7280] print:text-black">Client</span>
+                  <span className="font-semibold text-[#0B0D11] text-right truncate max-w-[190px]">
+                    {receipt.guestName}
+                  </span>
+                </div>
+                {receipt.clientNcc && (
+                  <div className="flex justify-between gap-3">
+                    <span className="text-[#6B7280] print:text-black">NCC client</span>
+                    <span className="font-mono font-semibold text-[#0B0D11]">{receipt.clientNcc}</span>
+                  </div>
+                )}
+                {receipt.guestPhone && (
+                  <div className="flex justify-between gap-3">
+                    <span className="text-[#6B7280] print:text-black">Téléphone</span>
+                    <span className="font-mono text-[#0B0D11]">{receipt.guestPhone}</span>
+                  </div>
+                )}
+                <div className="flex justify-between gap-3">
+                  <span className="text-[#6B7280] print:text-black">Paiement</span>
+                  <span className="font-medium text-[#0B0D11] text-right">{paymentDisplay}</span>
+                </div>
+                {receipt.paymentRef && (
+                  <div className="flex justify-between gap-3">
+                    <span className="text-[#6B7280] print:text-black">Réf. transaction</span>
+                    <span className="font-mono text-[#0B0D11] text-right break-all">
+                      {receipt.paymentRef}
                     </span>
                   </div>
-                </>
-              )}
-              <div className="flex justify-between gap-2">
-                <span className="text-[#6B7280]">Date</span>
-                <span>{formatDateTime(receipt.startedAt)}</span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-[#6B7280]">Chambre</span>
-                <span className="font-semibold text-right">
-                  {receipt.roomNumber} · {receipt.roomName}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-[#6B7280]">Client</span>
-                <span className="truncate max-w-[165px] text-right">{receipt.guestName}</span>
-              </div>
-              {receipt.clientNcc && (
-                <div className="flex justify-between gap-2">
-                  <span className="text-[#6B7280]">NCC client</span>
-                  <span className="font-semibold">{receipt.clientNcc}</span>
-                </div>
-              )}
-              {receipt.guestPhone && (
-                <div className="flex justify-between gap-2">
-                  <span className="text-[#6B7280]">Tél</span>
-                  <span>{receipt.guestPhone}</span>
-                </div>
-              )}
-              {receipt.cashierName && (
-                <div className="flex justify-between gap-2">
-                  <span className="text-[#6B7280]">Servi par</span>
-                  <span>{receipt.cashierName}</span>
-                </div>
-              )}
-            </div>
-
-            <div className="py-2.5 space-y-1 border-b border-dashed border-[#CBD5E1] tabular-nums">
-              <div className="flex justify-between gap-2">
-                <span className="text-[#6B7280]">Durée</span>
-                <span className="font-semibold">{receipt.durationLabel}</span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-[#6B7280]">Entrée</span>
-                <span>{formatTimeShort(receipt.startedAt)}</span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-[#6B7280]">Sortie</span>
-                <span className="font-bold text-[#111827]">{formatTimeShort(receipt.endedAt)}</span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-[#6B7280]">Paiement</span>
-                <span className="text-right">{paymentDisplay}</span>
-              </div>
-            </div>
-
-            <div className="py-2.5 space-y-1 tabular-nums">
-              {fneActive && fneTax && (
-                <>
-                  <div className="flex justify-between gap-2 text-[10px]">
-                    <span className="text-[#6B7280]">Total HT</span>
-                    <span>{formatFCFA(fneTax.ht)}</span>
-                  </div>
-                  <div className="flex justify-between gap-2 text-[10px]">
-                    <span className="text-[#6B7280]">TVA ({fneTax.taxRatePercent}%)</span>
-                    <span>{formatFCFA(fneTax.tva)}</span>
-                  </div>
-                </>
-              )}
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="text-[11px] font-semibold uppercase">
-                  {fneActive ? 'Total TTC' : 'Total'}
-                </span>
-                <span className="text-base font-bold text-[#111827]">
-                  {formatFCFA(fneActive && fneTax ? fneTax.ttc : receipt.amount)}
-                </span>
-              </div>
-              {remaining > 0 && (
-                <>
-                  <div className="flex justify-between gap-2 text-[10px]">
-                    <span className="text-[#6B7280]">Acompte payé</span>
-                    <span className="font-semibold text-[#059669]">{formatFCFA(paid)}</span>
-                  </div>
-                  <div className="flex justify-between gap-2 text-[10px]">
-                    <span className="text-[#DC2626] font-semibold">Reste à payer</span>
-                    <span className="font-bold text-[#DC2626]">{formatFCFA(remaining)}</span>
-                  </div>
-                </>
-              )}
-            </div>
-
-            {guestQrUrl && (
-              <div className="border-t border-dashed border-[#CBD5E1] py-2.5 text-center space-y-1">
-                <img
-                  src={guestQrUrl}
-                  alt="QR code temps restant client"
-                  className="w-28 h-28 mx-auto border border-[#E5E7EB] rounded-lg p-1 bg-white"
-                />
-                <p className="text-[10px] font-semibold text-[#111827]">
-                  Temps restant &amp; prolongation
-                </p>
-                <p className="text-[9px] text-[#4B5563]">
-                  Scannez pour voir le décompte exact ou ajouter du temps
-                </p>
-              </div>
-            )}
-
-            {fneQrUrl && (
-              <div className="border-t border-dashed border-[#CBD5E1] py-2.5 text-center space-y-1">
-                <img
-                  src={fneQrUrl}
-                  alt="QR code FNE"
-                  className="w-24 h-24 mx-auto border border-[#E5E7EB] rounded-lg p-1 bg-white"
-                />
-                <p className="text-[9px] text-[#4B5563]">
-                  Vérification FNE · {receipt.fneReference}
-                </p>
-              </div>
-            )}
-
-            {hasWifi && (
-              <div className="border-t border-dashed border-[#CBD5E1] py-2 text-center space-y-0.5">
-                <p className="text-[10px] font-semibold inline-flex items-center justify-center gap-1 text-[#111827]">
-                  <Wifi className="w-3 h-3" />
-                  <span>Wi-Fi gratuit</span>
-                </p>
-                {settings.wifiName && (
-                  <p className="text-[10px] text-[#374151]">Réseau : {settings.wifiName}</p>
                 )}
-                {settings.wifiPassword && (
-                  <p className="text-[10px] text-[#111827] font-semibold">
-                    Code : {settings.wifiPassword}
+                {receipt.cashierName && (
+                  <div className="flex justify-between gap-3">
+                    <span className="text-[#6B7280] print:text-black">Servi par</span>
+                    <span className="text-[#0B0D11]">{receipt.cashierName}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Itemized charges */}
+              <div className="space-y-1.5 text-xs tabular-nums">
+                {receipt.extras && receipt.extras.length > 0 && (
+                  <>
+                    <div className="flex justify-between gap-2 text-[#374151] print:text-black">
+                      <span>Séjour ({receipt.durationLabel})</span>
+                      <span className="font-mono font-medium">{formatFCFA(roomSubtotal)}</span>
+                    </div>
+                    {receipt.extras.map((ex) => (
+                      <div key={ex.id} className="flex justify-between gap-2 text-[#374151] print:text-black">
+                        <span className="truncate">
+                          {ex.qty}× {ex.name}
+                        </span>
+                        <span className="font-mono font-medium shrink-0">
+                          {formatFCFA(ex.unitPrice * ex.qty)}
+                        </span>
+                      </div>
+                    ))}
+                  </>
+                )}
+
+                {fneActive && fneTax && (
+                  <div className="pt-1.5 space-y-1 text-[11px] text-[#5B554C] print:text-black">
+                    <div className="flex justify-between gap-2">
+                      <span>Total HT</span>
+                      <span className="font-mono">{formatFCFA(fneTax.ht)}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span>TVA ({fneTax.taxRatePercent}%)</span>
+                      <span className="font-mono">{formatFCFA(fneTax.tva)}</span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Highlighted Total band */}
+                <div className="mt-2 rounded-xl bg-[#0B0D11] text-[#F8F6F1] px-3.5 py-3 flex items-baseline justify-between gap-2 print:bg-white print:text-black print:border-y-2 print:border-black print:rounded-none print:px-0 print:py-2">
+                  <span className="text-xs font-semibold tracking-wide text-[#D6B478] print:text-black">
+                    {fneActive ? 'Total TTC' : 'Total à payer'}
+                  </span>
+                  <span className="font-mono text-lg font-bold tracking-tight">
+                    {formatFCFA(fneActive && fneTax ? fneTax.ttc : receipt.amount)}
+                  </span>
+                </div>
+
+                {remaining > 0 && (
+                  <div className="pt-1.5 space-y-1 text-[11px]">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-[#6B7280] print:text-black">Acompte réglé</span>
+                      <span className="font-mono font-semibold text-[#059669] print:text-black">
+                        {formatFCFA(paid)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="font-semibold text-[#B91C1C] print:text-black">
+                        Reste à régler
+                      </span>
+                      <span className="font-mono font-bold text-[#B91C1C] print:text-black">
+                        {formatFCFA(remaining)}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Guest live QR pass */}
+              {guestQrUrl && (
+                <div className="rounded-xl border border-[#E8DFCE] bg-[#FAF8F4] p-3.5 text-center space-y-1.5 print:bg-white print:border-t print:border-x-0 print:border-b-0 print:border-dashed print:border-black print:rounded-none">
+                  <div className="inline-block rounded-xl bg-white p-1.5 border border-[#E5DCCB] print:border-0">
+                    <img
+                      src={guestQrUrl}
+                      alt="QR code suivi séjour client"
+                      className="w-28 h-28 mx-auto"
+                    />
+                  </div>
+                  <p className="text-xs font-semibold text-[#0B0D11] inline-flex items-center justify-center gap-1.5">
+                    <QrCode className="w-3.5 h-3.5 text-[#8B6A33] no-print" />
+                    <span>Votre pass séjour en direct</span>
                   </p>
-                )}
-              </div>
-            )}
+                  <p className="text-[10px] text-[#5B554C] print:text-black leading-snug max-w-[240px] mx-auto">
+                    Scannez pour voir le temps restant exact et prolonger depuis votre téléphone.
+                  </p>
+                </div>
+              )}
 
-            <p className="text-center text-[10px] text-[#4B5563] pt-2.5 border-t border-dashed border-[#CBD5E1] whitespace-pre-line">
-              {footerText}
-            </p>
+              {/* FNE QR code */}
+              {fneQrUrl && (
+                <div className="border-t border-dashed border-[#CBD5E1] print:border-black pt-3 text-center space-y-1">
+                  <img
+                    src={fneQrUrl}
+                    alt="QR code FNE"
+                    className="w-24 h-24 mx-auto border border-[#E5E7EB] rounded-lg p-1 bg-white print:border-0"
+                  />
+                  <p className="text-[10px] font-mono text-[#5B554C] print:text-black">
+                    Vérification FNE · {receipt.fneReference}
+                  </p>
+                </div>
+              )}
+
+              {/* Guest Wi-Fi strip */}
+              {hasWifi && (
+                <div className="rounded-xl border border-dashed border-[#D8CEBC] print:border-black px-3.5 py-2.5 text-center space-y-0.5">
+                  <p className="text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 text-[#0B0D11]">
+                    <Wifi className="w-3.5 h-3.5 text-[#8B6A33] print:text-black" />
+                    <span>Wi-Fi invité</span>
+                  </p>
+                  <p className="text-[11px] text-[#374151] print:text-black font-mono">
+                    {settings.wifiName && <span>{settings.wifiName}</span>}
+                    {settings.wifiName && settings.wifiPassword && <span> · </span>}
+                    {settings.wifiPassword && (
+                      <strong className="text-[#0B0D11]">{settings.wifiPassword}</strong>
+                    )}
+                  </p>
+                </div>
+              )}
+
+              {/* Footer */}
+              <p className="text-center text-[11px] text-[#6B7280] print:text-black pt-2 border-t border-[#EAE2D3] print:border-dashed print:border-black whitespace-pre-line leading-relaxed">
+                {footerText}
+              </p>
+            </div>
           </div>
         </div>
 
-        <div className="p-4 border-t border-[#E5E7EB] bg-white space-y-2 no-print">
+        {/* Action bar (no-print) */}
+        <div className="p-4 border-t border-white/10 bg-[#14171E] space-y-2 no-print">
           <button
             type="button"
             onClick={handlePrint}
-            className="w-full h-11 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] inline-flex items-center justify-center gap-2 transition-colors"
+            className="w-full h-12 rounded-xl bg-[#E3C58E] text-[#0B0D11] text-sm font-bold hover:bg-[#ECD3A3] active:scale-[0.99] inline-flex items-center justify-center gap-2 transition-all"
           >
             <Printer className="w-4 h-4" />
             <span>Imprimer le reçu</span>
@@ -424,25 +505,29 @@ export function SimpleReceiptModal({
                 href={buildWhatsAppHref(receipt.guestPhone, waText)}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="h-9 rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] hover:bg-[#DCFCE7] text-xs font-semibold text-[#15803D] inline-flex items-center justify-center gap-1.5"
+                className="h-11 rounded-xl border border-[#22C55E]/35 bg-[#16A34A]/15 hover:bg-[#16A34A]/25 text-xs font-semibold text-[#86EFAC] inline-flex items-center justify-center gap-1.5 transition-colors"
               >
-                <MessageCircle className="w-3.5 h-3.5" />
+                <MessageCircle className="w-4 h-4" />
                 <span>WhatsApp</span>
               </a>
             ) : (
               <button
                 type="button"
                 onClick={handleCopy}
-                className="h-9 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] hover:bg-[#EFF1F5] text-xs font-medium text-[#111827] inline-flex items-center justify-center gap-1.5"
+                className="h-11 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-semibold text-[#F8F6F1] inline-flex items-center justify-center gap-1.5 transition-colors"
               >
-                {copied ? <Check className="w-3.5 h-3.5 text-[#059669]" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copied ? 'Copié !' : 'Copier'}</span>
+                {copied ? (
+                  <Check className="w-4 h-4 text-[#86EFAC]" />
+                ) : (
+                  <Copy className="w-4 h-4 text-[#D6B478]" />
+                )}
+                <span>{copied ? 'Copié' : 'Copier'}</span>
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
-              className="h-9 rounded-xl border border-[#E5E7EB] bg-white hover:bg-[#F6F7F9] text-xs font-medium text-[#4B5563]"
+              className="h-11 rounded-xl border border-white/15 bg-transparent hover:bg-white/5 text-xs font-semibold text-[#B8AEA0] transition-colors"
             >
               Fermer
             </button>

@@ -437,6 +437,9 @@
         "status": { "type": "string", "enum": ["en_cours", "termine", "annule"] },
         "lastExtensionLabel": { "type": "string", "maxLength": 40 },
         "lastExtensionAmount": { "type": "number" },
+        "wifiName": { "type": "string", "maxLength": 60 },
+        "wifiPassword": { "type": "string", "maxLength": 60 },
+        "extrasSummary": { "type": "string", "maxLength": 280 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["passId", "hotelId", "hotelName", "stayId", "roomNumber", "roomName", "durationLabel", "startedAt", "endsAt", "rate1h", "rate2h", "rate3h", "amount", "depositAmount", "status", "updatedAt"]
@@ -455,9 +458,23 @@
         "addMinutes": { "type": "number" },
         "durationLabel": { "type": "string", "maxLength": 40 },
         "extraAmount": { "type": "number" },
+        "paymentPreference": { "type": "string", "enum": ["Espèces", "Wave", "Orange Money", "MTN MoMo", "Carte"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "hotelId", "passId", "stayId", "roomNumber", "roomName", "addMinutes", "durationLabel", "extraAmount", "createdAt"]
+    },
+    "PublicGalleryImage": {
+      "title": "PublicGalleryImage",
+      "description": "Photo de chambre compressée (JPEG <= 240 Ko) publiée pour la page de réservation client.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hotelId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ref": { "type": "string", "maxLength": 160 },
+        "dataUrl": { "type": "string", "maxLength": 240000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "hotelId", "ref", "dataUrl", "updatedAt"]
     },
     "DomainBinding": {
       "title": "DomainBinding",
@@ -471,6 +488,22 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["domainKey", "hostname", "hotelId", "updatedAt"]
+    },
+    "HotelGalleryImage": {
+      "title": "HotelGalleryImage",
+      "description": "Photo de chambre compressée (JPEG <= 240 Ko) synchronisée entre appareils.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ref": { "type": "string", "maxLength": 160 },
+        "label": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 60 },
+        "dataUrl": { "type": "string", "maxLength": 240000 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "ref", "label", "category", "dataUrl", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -499,6 +532,8 @@
     "/hotels/{ownerUid}/shifts/{shiftId}": { "schema": "HotelSyncItem", "description": "Sessions de caisse synchronisées." },
     "/hotels/{ownerUid}/clients/{clientId}": { "schema": "HotelSyncItem", "description": "Fiches clients / notes synchronisées." },
     "/hotels/{ownerUid}/staff/{staffId}": { "schema": "HotelSyncItem", "description": "Membres du personnel (PIN) synchronisés." },
+    "/hotels/{ownerUid}/products/{productId}": { "schema": "HotelSyncItem", "description": "Produits minibar et stocks synchronisés en temps réel." },
+    "/hotels/{ownerUid}/gallery/{imageId}": { "schema": "HotelGalleryImage", "description": "Photos de chambres compressées synchronisées entre appareils." },
     "/hotels/{ownerUid}/auditLog/{logId}": { "schema": "HotelSyncItem", "description": "Journal d'activité synchronisé." },
     "/hotels/{ownerUid}/members/{memberUid}": { "schema": "HotelMember", "description": "Appareils / comptes Google autorisés pour la synchro temps réel." },
     "/publicHotels/{hotelId}": { "schema": "PublicHotel", "description": "Vitrine publique non-PII d'un hôtel." },
@@ -506,6 +541,7 @@
     "/publicHotels/{hotelId}/requests/{requestId}": { "schema": "PublicBookingRequest", "description": "Demandes de réservation soumises par les clients." },
     "/publicHotels/{hotelId}/stayPasses/{passId}": { "schema": "PublicStayPass", "description": "Pass de suivi en direct du temps restant (accès par jeton QR unique)." },
     "/publicHotels/{hotelId}/extensionRequests/{requestId}": { "schema": "PublicExtensionRequest", "description": "Ajouts de temps demandés par les clients via le QR code du reçu." },
+    "/publicHotels/{hotelId}/gallery/{imageId}": { "schema": "PublicGalleryImage", "description": "Photos publiques compressées des chambres pour la page de réservation." },
     "/domains/{domainKey}": { "schema": "DomainBinding", "description": "Liaison domaine -> espace hôtelier pour la synchro automatique sur un même domaine." }
   }
 }

@@ -57,6 +57,7 @@ export function SimpleHistoryView({
   activeCashierName,
   onOpenReceipt,
   onDeleteHistoryItem,
+  onSettleHistoryItem,
   onClear,
   onClearAuditLog,
   onAddExpense,
@@ -76,6 +77,7 @@ export function SimpleHistoryView({
   activeCashierName: string;
   onOpenReceipt: (receipt: ReceiptData) => void;
   onDeleteHistoryItem: (id: string) => void;
+  onSettleHistoryItem?: (id: string) => void;
   onClear: () => void;
   onClearAuditLog: () => void;
   onAddExpense: (item: ExpenseItem) => void;
@@ -87,6 +89,7 @@ export function SimpleHistoryView({
   const [subTab, setSubTab] = useState<HistorySubTab>('passages');
   const [range, setRange] = useState<DateRange>('today');
   const [search, setSearch] = useState('');
+  const [onlyUnpaid, setOnlyUnpaid] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [copiedSummary, setCopiedSummary] = useState(false);
 
@@ -101,10 +104,23 @@ export function SimpleHistoryView({
   const [countedCash, setCountedCash] = useState('');
   const [shiftNotes, setShiftNotes] = useState('');
 
+  const unpaidCount = useMemo(
+    () =>
+      history.filter(
+        (h) =>
+          isInRange(h.endedAt, range, nowMs) &&
+          getBalanceBreakdown(h.amount, h.depositAmount).remaining > 0
+      ).length,
+    [history, range, nowMs]
+  );
+
   const filteredHistory = useMemo(() => {
     const q = search.trim().toLowerCase();
     return history.filter((h) => {
       if (!isInRange(h.endedAt, range, nowMs)) return false;
+      if (onlyUnpaid && getBalanceBreakdown(h.amount, h.depositAmount).remaining <= 0) {
+        return false;
+      }
       if (!q) return true;
       return (
         h.guestName.toLowerCase().includes(q) ||
@@ -114,10 +130,11 @@ export function SimpleHistoryView({
         (h.receiptNumber || '').toLowerCase().includes(q) ||
         (h.fneReference || '').toLowerCase().includes(q) ||
         (h.paymentDetail || '').toLowerCase().includes(q) ||
+        (h.paymentRef || '').toLowerCase().includes(q) ||
         (h.cashierName || '').toLowerCase().includes(q)
       );
     });
-  }, [history, range, search, nowMs]);
+  }, [history, range, search, onlyUnpaid, nowMs]);
 
   const filteredExpenses = useMemo(
     () => expenses.filter((e) => isInRange(e.createdAt, range, nowMs)),
@@ -510,10 +527,24 @@ export function SimpleHistoryView({
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Rechercher client, chambre, téléphone ou n° reçu…"
+                placeholder="Rechercher client, chambre, reçu ou réf. paiement…"
                 className="w-full h-10 pl-9 pr-3 rounded-xl bg-white border border-[#E5E7EB] text-xs sm:text-sm text-[#111827] focus:border-[#2563EB]"
               />
             </div>
+            <button
+              type="button"
+              onClick={() => setOnlyUnpaid((prev) => !prev)}
+              className={`h-10 px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                onlyUnpaid
+                  ? 'bg-[#DC2626] border-[#DC2626] text-white'
+                  : unpaidCount > 0
+                  ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C] hover:bg-[#FEE2E2]'
+                  : 'bg-white border-[#E5E7EB] text-[#6B7280] hover:text-[#111827]'
+              }`}
+            >
+              <span>Restes à payer</span>
+              <span className="font-mono tabular-nums">({unpaidCount})</span>
+            </button>
             {isManager && history.length > 0 && (
               confirmClear ? (
                 <div className="flex items-center gap-1.5">
@@ -615,6 +646,11 @@ export function SimpleHistoryView({
                         </td>
                         <td className="py-3 px-3 text-xs text-[#4B5563]">
                           <span>{formatPaymentLabel(item.paymentMethod, item.paymentDetail)}</span>
+                          {item.paymentRef && (
+                            <span className="block font-mono text-[10px] text-[#6B7280]">
+                              Réf. {item.paymentRef}
+                            </span>
+                          )}
                           {remaining > 0 && (
                             <span className="block text-[10px] font-semibold text-[#DC2626] tabular-nums">
                               Reste {formatFCFA(remaining)}
@@ -644,10 +680,14 @@ export function SimpleHistoryView({
                                     : {}),
                                   paymentMethod: item.paymentMethod || 'Espèces',
                                   ...(item.paymentDetail ? { paymentDetail: item.paymentDetail } : {}),
+                                  ...(item.paymentRef ? { paymentRef: item.paymentRef } : {}),
                                   ...(item.fneReference ? { fneReference: item.fneReference } : {}),
                                   ...(item.fneInvoiceType ? { fneInvoiceType: item.fneInvoiceType } : {}),
                                   ...(item.clientNcc ? { clientNcc: item.clientNcc } : {}),
                                   ...(item.cashierName ? { cashierName: item.cashierName } : {}),
+                                  ...(item.consumptions && item.consumptions.length > 0
+                                    ? { extras: item.consumptions }
+                                    : {}),
                                   statusLabel: 'Terminé',
                                 })
                               }
@@ -656,6 +696,17 @@ export function SimpleHistoryView({
                             >
                               <Printer className="w-3.5 h-3.5" />
                             </button>
+                            {remaining > 0 && onSettleHistoryItem && (
+                              <button
+                                type="button"
+                                onClick={() => onSettleHistoryItem(item.id)}
+                                title="Encaisser le solde restant"
+                                className="h-8 px-2.5 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[11px] font-semibold whitespace-nowrap inline-flex items-center gap-1"
+                              >
+                                <Check className="w-3 h-3" />
+                                <span>Encaisser</span>
+                              </button>
+                            )}
                             {isManager && (
                               <button
                                 type="button"

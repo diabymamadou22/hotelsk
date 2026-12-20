@@ -13,6 +13,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
+import { CustomGalleryImage } from './customGallery';
 import { OperationType, auth, db, googleProvider, handleFirestoreError } from './firebase';
 import { BRAND_IMAGES } from './seedData';
 import {
@@ -27,9 +28,12 @@ import {
   SimpleState,
   StaffMember,
   StayHistoryItem,
+  StockProduct,
+  formatConsumptionsSummary,
 } from './simpleStore';
 
 const MAX_SYNC_ITEMS = 250;
+const MAX_GALLERY_DATA_URL_LEN = 240000;
 
 export type SyncCollectionName =
   | 'rooms'
@@ -40,6 +44,7 @@ export type SyncCollectionName =
   | 'shifts'
   | 'clients'
   | 'staff'
+  | 'products'
   | 'auditLog';
 
 const CORE_SUBCOLLECTIONS: SyncCollectionName[] = [
@@ -87,6 +92,7 @@ export function createSyncDiffCache(hotelId: string): SyncDiffCache {
       shifts: new Map(),
       clients: new Map(),
       staff: new Map(),
+      products: new Map(),
       auditLog: new Map(),
     },
   };
@@ -98,7 +104,11 @@ function sanitizeId(raw: string): string {
 
 function sanitizePublicImageUrl(url?: string): string {
   if (!url || typeof url !== 'string') return BRAND_IMAGES.chambreAmbre;
-  if (url.startsWith('http://') || url.startsWith('https://')) {
+  if (
+    url.startsWith('http://') ||
+    url.startsWith('https://') ||
+    url.startsWith('custom-img:')
+  ) {
     return url.slice(0, 400);
   }
   return BRAND_IMAGES.chambreAmbre;
@@ -576,6 +586,7 @@ export async function pushHotelWorkspaceDiff(
     isManager
       ? syncSubcollectionDiff(safeOwnerUid, 'staff', state.staff, cache, true).catch(() => 0)
       : Promise.resolve(0),
+    syncSubcollectionDiff(safeOwnerUid, 'products', state.products, cache, isManager).catch(() => 0),
     publishPublicCatalog(safeOwnerUid, state.settings, state.rooms, cache)
       .then(() => 0)
       .catch(() => 0),
@@ -609,6 +620,7 @@ export async function pushHotelWorkspace(ownerUid: string, state: SimpleState): 
     syncSubcollectionDiff(safeOwnerUid, 'shifts', state.cashShifts),
     syncSubcollectionDiff(safeOwnerUid, 'clients', state.clients),
     syncSubcollectionDiff(safeOwnerUid, 'staff', state.staff).catch(() => 0),
+    syncSubcollectionDiff(safeOwnerUid, 'products', state.products).catch(() => 0),
     publishPublicCatalog(safeOwnerUid, state.settings, state.rooms).catch(() => {}),
   ]);
 }
@@ -640,7 +652,7 @@ export async function pullHotelWorkspace(ownerUid: string): Promise<Partial<Simp
     if (!wsSnap.exists()) return null;
     const ws = wsSnap.data();
 
-    const [rooms, stays, reservations, history, expenses, cashShifts, clients, staff] =
+    const [rooms, stays, reservations, history, expenses, cashShifts, clients, staff, products] =
       await Promise.all([
         readSubcollection<SimpleRoom>(safeOwnerUid, 'rooms'),
         readSubcollection<ActiveStay>(safeOwnerUid, 'stays'),
@@ -650,6 +662,7 @@ export async function pullHotelWorkspace(ownerUid: string): Promise<Partial<Simp
         readSubcollection<CashShift>(safeOwnerUid, 'shifts'),
         readSubcollection<ClientProfile>(safeOwnerUid, 'clients'),
         readSubcollection<StaffMember>(safeOwnerUid, 'staff').catch(() => [] as StaffMember[]),
+        readSubcollection<StockProduct>(safeOwnerUid, 'products').catch(() => [] as StockProduct[]),
       ]);
 
     return {
@@ -665,6 +678,7 @@ export async function pullHotelWorkspace(ownerUid: string): Promise<Partial<Simp
       ),
       clients,
       ...(staff.length > 0 ? { staff } : {}),
+      ...(products.length > 0 ? { products } : {}),
       settings: {
         hotelName: String(ws.hotelName || 'HOTEL ESCAL'),
         hotelPhone: String(ws.hotelPhone || ''),
@@ -837,6 +851,47 @@ export function subscribeHotelWorkspace(
       () => {
         // Gracefully ignore when old firestore.rules do not yet include /staff
         void staffPath;
+      }
+    )
+  );
+
+  // 4. Optional minibar / stock products subcollection (silently skipped if rules are outdated)
+  const productsPath = `hotels/${safeOwnerUid}/products`;
+  unsubs.push(
+    onSnapshot(
+      query(
+        collection(db, 'hotels', safeOwnerUid, 'products'),
+        where('ownerUid', '==', safeOwnerUid),
+        limit(MAX_SYNC_ITEMS)
+      ),
+      { includeMetadataChanges: true },
+      (snap) => {
+        const meta: SnapshotMeta = {
+          fromCache: snap.metadata.fromCache,
+          hasPendingWrites: snap.metadata.hasPendingWrites,
+        };
+        const items: unknown[] = [];
+        const nextMap = new Map<string, string>();
+        for (const d of snap.docs) {
+          const payload = d.data()?.payload as Record<string, unknown> | undefined;
+          if (!payload) continue;
+          items.push(payload);
+          nextMap.set(sanitizeId(String(payload.id || d.id)), stableJson(cleanMap(payload)));
+        }
+        if (!meta.hasPendingWrites && !meta.fromCache) {
+          cache.collections.products = nextMap;
+        }
+        const combinedJson = stableJson(items);
+        const prevJson = lastDataJson.get('products');
+        if (meta.fromCache && prevJson === combinedJson) {
+          return;
+        }
+        lastDataJson.set('products', combinedJson);
+        callbacks.onCollectionUpdate('products', items, meta);
+      },
+      () => {
+        // Gracefully ignore when old firestore.rules do not yet include /products
+        void productsPath;
       }
     )
   );
@@ -1190,6 +1245,13 @@ export function subscribeIncomingPublicRequests(
 
 export type PublicStayPassStatus = 'en_cours' | 'termine' | 'annule';
 
+export type ExtensionPaymentPreference =
+  | 'Espèces'
+  | 'Wave'
+  | 'Orange Money'
+  | 'MTN MoMo'
+  | 'Carte';
+
 export interface PublicStayPass {
   passId: string;
   hotelId: string;
@@ -1209,6 +1271,9 @@ export interface PublicStayPass {
   status: PublicStayPassStatus;
   lastExtensionLabel?: string;
   lastExtensionAmount?: number;
+  wifiName?: string;
+  wifiPassword?: string;
+  extrasSummary?: string;
 }
 
 export interface GuestExtensionRequest {
@@ -1221,6 +1286,7 @@ export interface GuestExtensionRequest {
   addMinutes: number;
   durationLabel: string;
   extraAmount: number;
+  paymentPreference?: ExtensionPaymentPreference;
   createdAt: string;
 }
 
@@ -1319,6 +1385,16 @@ export async function publishPublicStayPass(
         Math.min(100000000, Math.round(stay.lastGuestExtensionAmount))
       );
     }
+    if (settings.wifiName && settings.wifiName.trim()) {
+      payload.wifiName = settings.wifiName.trim().slice(0, 60);
+    }
+    if (settings.wifiPassword && settings.wifiPassword.trim()) {
+      payload.wifiPassword = settings.wifiPassword.trim().slice(0, 60);
+    }
+    const extrasSummary = formatConsumptionsSummary(stay.consumptions);
+    if (extrasSummary) {
+      payload.extrasSummary = extrasSummary;
+    }
     await setDoc(doc(db, 'publicHotels', safeHotelId, 'stayPasses', safePassId), payload);
   } catch {
     // Gracefully skip if updated firestore.rules are not yet deployed
@@ -1370,6 +1446,9 @@ export function subscribePublicStayPass(
         ...(typeof d.lastExtensionAmount === 'number'
           ? { lastExtensionAmount: Number(d.lastExtensionAmount) }
           : {}),
+        ...(d.wifiName ? { wifiName: String(d.wifiName) } : {}),
+        ...(d.wifiPassword ? { wifiPassword: String(d.wifiPassword) } : {}),
+        ...(d.extrasSummary ? { extrasSummary: String(d.extrasSummary) } : {}),
       });
     },
     () => {
@@ -1388,7 +1467,7 @@ export async function submitGuestExtensionRequest(
   const safeStayId = sanitizeId(req.stayId);
   const path = `publicHotels/${safeHotelId}/extensionRequests/${safeReqId}`;
   try {
-    await setDoc(doc(db, 'publicHotels', safeHotelId, 'extensionRequests', safeReqId), {
+    const payload: Record<string, unknown> = {
       id: safeReqId,
       hotelId: safeHotelId,
       passId: safePassId,
@@ -1399,7 +1478,11 @@ export async function submitGuestExtensionRequest(
       durationLabel: (req.durationLabel || '+1 h').slice(0, 40),
       extraAmount: Math.max(0, Math.min(50000000, Math.round(req.extraAmount))),
       createdAt: serverTimestamp(),
-    });
+    };
+    if (req.paymentPreference) {
+      payload.paymentPreference = req.paymentPreference;
+    }
+    await setDoc(doc(db, 'publicHotels', safeHotelId, 'extensionRequests', safeReqId), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -1453,6 +1536,10 @@ export function subscribeIncomingExtensionRequests(
           addMinutes: Math.max(15, Math.min(720, Number(d.addMinutes) || 60)),
           durationLabel: String(d.durationLabel || '+1 h'),
           extraAmount: Math.max(0, Number(d.extraAmount) || 0),
+          ...(typeof d.paymentPreference === 'string' &&
+          ['Espèces', 'Wave', 'Orange Money', 'MTN MoMo', 'Carte'].includes(d.paymentPreference)
+            ? { paymentPreference: d.paymentPreference as ExtensionPaymentPreference }
+            : {}),
           createdAt: createdIso,
         };
       });
@@ -1464,3 +1551,133 @@ export function subscribeIncomingExtensionRequests(
     }
   );
 }
+
+/** Uploads a compressed custom room gallery image (<= 240 KB data URL) to Firestore. */
+export async function uploadHotelGalleryImage(
+  ownerUid: string,
+  img: CustomGalleryImage
+): Promise<boolean> {
+  const safeOwnerUid = sanitizeId(ownerUid);
+  const safeImageId = sanitizeId(img.id);
+  if (!safeOwnerUid || !safeImageId) return false;
+  if (
+    !img.dataUrl ||
+    img.dataUrl.length > MAX_GALLERY_DATA_URL_LEN ||
+    !/^data:image\/(jpeg|png|webp);base64,/.test(img.dataUrl)
+  ) {
+    return false;
+  }
+  const path = `hotels/${safeOwnerUid}/gallery/${safeImageId}`;
+  const refKey = (img.ref || `custom-img:${safeImageId}`).slice(0, 160);
+  try {
+    await setDoc(doc(db, 'hotels', safeOwnerUid, 'gallery', safeImageId), {
+      id: safeImageId,
+      ownerUid: safeOwnerUid,
+      ref: refKey,
+      label: (img.label || 'Photo').slice(0, 80),
+      category: (img.category || 'Mes images').slice(0, 60),
+      dataUrl: img.dataUrl,
+      createdAt: (img.createdAt || new Date().toISOString()).slice(0, 64),
+      updatedAt: serverTimestamp(),
+    });
+    // Mirror non-PII image so public booking page (?reserver=1) displays real hotel photos
+    await setDoc(doc(db, 'publicHotels', safeOwnerUid, 'gallery', safeImageId), {
+      id: safeImageId,
+      hotelId: safeOwnerUid,
+      ref: refKey,
+      dataUrl: img.dataUrl,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+    return true;
+  } catch {
+    void path;
+    return false;
+  }
+}
+
+/** Fetches public compressed room gallery images (ref -> dataUrl) once for the booking page. */
+export async function fetchPublicHotelGallery(
+  hotelId: string
+): Promise<Record<string, string>> {
+  const safeHotelId = sanitizeId(hotelId);
+  if (!safeHotelId) return {};
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'publicHotels', safeHotelId, 'gallery'),
+        where('hotelId', '==', safeHotelId),
+        limit(40)
+      )
+    );
+    const map: Record<string, string> = {};
+    for (const d of snap.docs) {
+      const data = d.data();
+      if (typeof data.ref === 'string' && typeof data.dataUrl === 'string' && data.dataUrl) {
+        map[data.ref] = data.dataUrl;
+      }
+    }
+    return map;
+  } catch {
+    return {};
+  }
+}
+
+/** Deletes a synced custom gallery image from Firestore (private & public mirrors). */
+export async function deleteHotelGalleryImage(
+  ownerUid: string,
+  imageId: string
+): Promise<void> {
+  const safeOwnerUid = sanitizeId(ownerUid);
+  const safeImageId = sanitizeId(imageId);
+  if (!safeOwnerUid || !safeImageId) return;
+  try {
+    await deleteDoc(doc(db, 'hotels', safeOwnerUid, 'gallery', safeImageId));
+    await deleteDoc(doc(db, 'publicHotels', safeOwnerUid, 'gallery', safeImageId)).catch(() => {});
+  } catch {
+    // Gracefully ignore if missing or unauthorized
+  }
+}
+
+/** Subscribes in real time to custom room gallery images stored in Firestore. */
+export function subscribeHotelGallery(
+  ownerUid: string,
+  onImages: (images: CustomGalleryImage[], meta: SnapshotMeta) => void
+): () => void {
+  const safeOwnerUid = sanitizeId(ownerUid);
+  if (!safeOwnerUid) return () => {};
+  return onSnapshot(
+    query(
+      collection(db, 'hotels', safeOwnerUid, 'gallery'),
+      where('ownerUid', '==', safeOwnerUid),
+      limit(60)
+    ),
+    { includeMetadataChanges: true },
+    (snap) => {
+      const meta: SnapshotMeta = {
+        fromCache: snap.metadata.fromCache,
+        hasPendingWrites: snap.metadata.hasPendingWrites,
+      };
+      const images: CustomGalleryImage[] = [];
+      for (const d of snap.docs) {
+        const data = d.data();
+        const dataUrl = typeof data.dataUrl === 'string' ? data.dataUrl : '';
+        if (!dataUrl) continue;
+        const id = String(data.id || d.id);
+        images.push({
+          id,
+          ref: String(data.ref || `custom-img:${id}`),
+          label: String(data.label || 'Photo'),
+          category: String(data.category || 'Mes images'),
+          dataUrl,
+          createdAt: String(data.createdAt || new Date().toISOString()),
+        });
+      }
+      images.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      onImages(images, meta);
+    },
+    () => {
+      // Gracefully ignore when old firestore.rules do not yet include /gallery
+    }
+  );
+}
+

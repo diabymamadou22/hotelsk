@@ -3,7 +3,7 @@ import { safeId } from './format';
 import { BRAND_IMAGES } from './seedData';
 
 export type SimpleRoomStatus = 'libre' | 'occupee' | 'a_nettoyer' | 'maintenance';
-export type StaffRole = 'gerant' | 'reception';
+export type StaffRole = 'gerant' | 'reception' | 'menage';
 
 export interface SimpleRoom {
   id: string;
@@ -37,6 +37,58 @@ export const MOBILE_MONEY_OPERATORS: MobileMoneyOperator[] = [
 ];
 export type FneInvoiceType = 'B2C' | 'B2B' | 'B2G' | 'B2F';
 
+export type ProductCategory = 'Boissons' | 'Alcools' | 'Snacks' | 'Hygiène' | 'Autres';
+export const PRODUCT_CATEGORIES: ProductCategory[] = [
+  'Boissons',
+  'Alcools',
+  'Snacks',
+  'Hygiène',
+  'Autres',
+];
+
+export interface StockProduct {
+  id: string;
+  name: string;
+  category: ProductCategory;
+  unitPrice: number;
+  stockQty: number;
+  minAlert: number;
+  active: boolean;
+}
+
+export interface StayConsumption {
+  id: string;
+  productId: string;
+  name: string;
+  unitPrice: number;
+  qty: number;
+  addedAt: string;
+  addedBy?: string;
+}
+
+export const DEFAULT_PRODUCTS: StockProduct[] = [
+  { id: 'prd-eau-05', name: 'Eau minérale 0,5 L', category: 'Boissons', unitPrice: 500, stockQty: 24, minAlert: 6, active: true },
+  { id: 'prd-eau-15', name: 'Eau minérale 1,5 L', category: 'Boissons', unitPrice: 1000, stockQty: 12, minAlert: 4, active: true },
+  { id: 'prd-soda', name: 'Soda / Jus (canette)', category: 'Boissons', unitPrice: 1000, stockQty: 18, minAlert: 5, active: true },
+  { id: 'prd-biere', name: 'Bière locale', category: 'Alcools', unitPrice: 1500, stockQty: 16, minAlert: 4, active: true },
+  { id: 'prd-vin', name: 'Vin / Champagne (btle)', category: 'Alcools', unitPrice: 15000, stockQty: 4, minAlert: 2, active: true },
+  { id: 'prd-chips', name: 'Chips / Arachides', category: 'Snacks', unitPrice: 1000, stockQty: 15, minAlert: 4, active: true },
+  { id: 'prd-hygiene', name: 'Kit hygiène / Préservatifs', category: 'Hygiène', unitPrice: 1000, stockQty: 20, minAlert: 5, active: true },
+];
+
+export function sumConsumptions(list?: StayConsumption[]): number {
+  if (!Array.isArray(list) || list.length === 0) return 0;
+  return list.reduce((sum, item) => sum + Math.max(0, Number(item.unitPrice) || 0) * Math.max(0, Number(item.qty) || 0), 0);
+}
+
+export function formatConsumptionsSummary(list?: StayConsumption[]): string {
+  if (!Array.isArray(list) || list.length === 0) return '';
+  return list
+    .map((item) => `${item.qty}× ${item.name}`)
+    .join(' · ')
+    .slice(0, 280);
+}
+
 export interface ActiveStay {
   id: string;
   receiptNumber?: string;
@@ -54,12 +106,16 @@ export interface ActiveStay {
   paymentMethod?: PaymentMethodSimple;
   /** Optional sub-method (e.g. Wave, Orange Money, MTN MoMo, Moov Money). */
   paymentDetail?: string;
+  /** Optional transaction reference (e.g. Wave / Orange Money receipt ID). */
+  paymentRef?: string;
   /** Optional normalized electronic invoice reference (FNE). */
   fneReference?: string;
   fneInvoiceType?: FneInvoiceType;
   clientNcc?: string;
   notes?: string;
   cashierName?: string;
+  /** Minibar drinks & extras attached to this stay and billed inside amount. */
+  consumptions?: StayConsumption[];
   /** True once user acknowledged/snoozed the expiration alert modal. */
   alertDismissed: boolean;
   /** True after the 5-minute gentle reminder was already played. */
@@ -91,11 +147,14 @@ export interface StayHistoryItem {
   depositAmount?: number;
   paymentMethod?: PaymentMethodSimple;
   paymentDetail?: string;
+  paymentRef?: string;
   fneReference?: string;
   fneInvoiceType?: FneInvoiceType;
   clientNcc?: string;
   notes?: string;
   cashierName?: string;
+  /** Itemized minibar drinks & extras billed during this stay. */
+  consumptions?: StayConsumption[];
   extensions: number;
 }
 
@@ -304,6 +363,7 @@ export interface SimpleState {
   cashShifts: CashShift[];
   clients: ClientProfile[];
   staff: StaffMember[];
+  products: StockProduct[];
   auditLog: AuditLogItem[];
   settings: SimpleSettings;
 }
@@ -567,6 +627,7 @@ export function buildInitialSimpleState(): SimpleState {
     cashShifts: [],
     clients: [],
     staff: [],
+    products: DEFAULT_PRODUCTS.map((p) => ({ ...p })),
     auditLog: [],
     settings: { ...DEFAULT_SIMPLE_SETTINGS, nextReceiptSeq: 5 },
   };
@@ -676,6 +737,9 @@ function hydrateSimpleState(parsed: Partial<SimpleState>): SimpleState {
     cashShifts: Array.isArray(parsed.cashShifts) ? parsed.cashShifts : [],
     clients: Array.isArray(parsed.clients) ? parsed.clients : [],
     staff: Array.isArray(parsed.staff) ? parsed.staff : [],
+    products: Array.isArray(parsed.products)
+      ? parsed.products
+      : DEFAULT_PRODUCTS.map((p) => ({ ...p })),
     auditLog: Array.isArray(parsed.auditLog) ? parsed.auditLog : [],
     settings,
   };

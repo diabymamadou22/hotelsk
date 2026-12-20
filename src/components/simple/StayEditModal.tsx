@@ -1,26 +1,35 @@
 import React, { useEffect, useState } from 'react';
-import { Clock, Plus, Printer, Trash2, X } from 'lucide-react';
+import { Clock, Coffee, Minus, Plus, Printer, Trash2, X } from 'lucide-react';
 import { formatFCFA, formatTimeShort } from '../../lib/format';
 import {
   ActiveStay,
+  PRODUCT_CATEGORIES,
   PaymentMethodSimple,
+  ProductCategory,
   SimpleRoom,
+  StockProduct,
   calculateRoomPrice,
   formatDurationFrench,
   getBalanceBreakdown,
+  sumConsumptions,
 } from '../../lib/simpleStore';
 
 export function StayEditModal({
   stay,
   rooms,
+  products = [],
   onClose,
   onSave,
   onExtend,
   onCancelStay,
   onOpenReceipt,
+  onAddConsumption,
+  onUpdateConsumptionQty,
+  onRemoveConsumption,
 }: {
   stay: ActiveStay | null;
   rooms: SimpleRoom[];
+  products?: StockProduct[];
   onClose: () => void;
   onSave: (stayId: string, updates: {
     roomId: string;
@@ -34,8 +43,12 @@ export function StayEditModal({
   onExtend: (stay: ActiveStay, addMinutes: number, extraAmount: number, paidNow: boolean, labelSuffix: string) => void;
   onCancelStay: (stay: ActiveStay) => void;
   onOpenReceipt: (stay: ActiveStay) => void;
+  onAddConsumption?: (stay: ActiveStay, product: StockProduct) => void;
+  onUpdateConsumptionQty?: (stay: ActiveStay, consumptionId: string, delta: number) => void;
+  onRemoveConsumption?: (stay: ActiveStay, consumptionId: string) => void;
 }) {
-  const [tab, setTab] = useState<'extend' | 'edit'>('extend');
+  const [tab, setTab] = useState<'extend' | 'extras' | 'edit'>('extend');
+  const [catFilter, setCatFilter] = useState<'all' | ProductCategory>('all');
   const [roomId, setRoomId] = useState('');
   const [guestName, setGuestName] = useState('');
   const [guestPhone, setGuestPhone] = useState('');
@@ -53,9 +66,11 @@ export function StayEditModal({
   const [extPrice, setExtPrice] = useState('');
   const [extPaidNow, setExtPaidNow] = useState(true);
 
+  const stayId = stay?.id || null;
   useEffect(() => {
     if (!stay) return;
     setTab('extend');
+    setCatFilter('all');
     setRoomId(stay.roomId);
     setGuestName(stay.guestName);
     setGuestPhone(stay.guestPhone || '');
@@ -70,7 +85,14 @@ export function StayEditModal({
     setExtCustomM('0');
     setExtPrice('');
     setExtPaidNow(true);
-  }, [stay]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stayId]);
+
+  useEffect(() => {
+    if (!stay) return;
+    setAmount(String(stay.amount));
+    setDeposit(String(typeof stay.depositAmount === 'number' ? stay.depositAmount : stay.amount));
+  }, [stay?.amount, stay?.depositAmount]);
 
   if (!stay) return null;
 
@@ -140,12 +162,12 @@ export function StayEditModal({
         </div>
 
         {/* Sub-tabs */}
-        <div className="px-5 pt-3">
-          <div className="grid grid-cols-2 p-1 bg-[#F1F5F9] rounded-xl gap-1">
+        <div className="px-4 pt-3">
+          <div className="grid grid-cols-3 p-1 bg-[#F1F5F9] rounded-xl gap-1">
             <button
               type="button"
               onClick={() => setTab('extend')}
-              className={`h-8 rounded-lg text-xs font-semibold transition-all ${
+              className={`h-8 rounded-lg text-[11px] font-semibold transition-all ${
                 tab === 'extend' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#6B7280]'
               }`}
             >
@@ -153,12 +175,27 @@ export function StayEditModal({
             </button>
             <button
               type="button"
+              onClick={() => setTab('extras')}
+              className={`h-8 rounded-lg text-[11px] font-semibold transition-all inline-flex items-center justify-center gap-1 ${
+                tab === 'extras' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#6B7280]'
+              }`}
+            >
+              <Coffee className="w-3 h-3 shrink-0" />
+              <span className="truncate">Extras</span>
+              {(stay.consumptions?.length || 0) > 0 && (
+                <span className="text-[10px] font-bold px-1.5 py-0 rounded-full bg-[#EFF6FF] text-[#2563EB] tabular-nums">
+                  {stay.consumptions!.reduce((s, c) => s + c.qty, 0)}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => setTab('edit')}
-              className={`h-8 rounded-lg text-xs font-semibold transition-all ${
+              className={`h-8 rounded-lg text-[11px] font-semibold transition-all ${
                 tab === 'edit' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#6B7280]'
               }`}
             >
-              Modifier / Annuler
+              Modifier
             </button>
           </div>
         </div>
@@ -295,6 +332,194 @@ export function StayEditModal({
               </button>
             </div>
           </form>
+        ) : tab === 'extras' ? (
+          <div className="p-4 space-y-3.5">
+            {/* Active consumptions on this stay */}
+            {(() => {
+              const items = stay.consumptions || [];
+              const extrasTotal = sumConsumptions(items);
+              const { remaining: stayRemaining } = getBalanceBreakdown(
+                stay.amount,
+                stay.depositAmount
+              );
+              const activeProducts = products.filter(
+                (p) => p.active && (catFilter === 'all' || p.category === catFilter)
+              );
+              return (
+                <>
+                  {items.length > 0 && (
+                    <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold uppercase tracking-wide text-[#4B5563]">
+                          Consommations du séjour
+                        </span>
+                        <span className="text-xs font-bold text-[#111827] tabular-nums">
+                          {formatFCFA(extrasTotal)}
+                        </span>
+                      </div>
+                      <div className="divide-y divide-[#E5E7EB]">
+                        {items.map((item) => {
+                          const linkedProduct = products.find((p) => p.id === item.productId);
+                          const canInc = !linkedProduct || linkedProduct.stockQty > 0;
+                          return (
+                            <div
+                              key={item.id}
+                              className="py-1.5 flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-[#111827] truncate">
+                                  {item.name}
+                                </p>
+                                <p className="text-[10px] text-[#6B7280] tabular-nums">
+                                  {formatFCFA(item.unitPrice)} × {item.qty} ={' '}
+                                  <strong className="text-[#111827]">
+                                    {formatFCFA(item.unitPrice * item.qty)}
+                                  </strong>
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  aria-label={`Retirer 1 ${item.name}`}
+                                  onClick={() => onUpdateConsumptionQty?.(stay, item.id, -1)}
+                                  className="w-7 h-7 rounded-lg border border-[#E5E7EB] bg-white hover:bg-[#F1F5F9] flex items-center justify-center text-[#111827]"
+                                >
+                                  <Minus className="w-3 h-3" />
+                                </button>
+                                <span className="w-6 text-center text-xs font-bold tabular-nums">
+                                  {item.qty}
+                                </span>
+                                <button
+                                  type="button"
+                                  aria-label={`Ajouter 1 ${item.name}`}
+                                  disabled={!canInc}
+                                  onClick={() => onUpdateConsumptionQty?.(stay, item.id, 1)}
+                                  className="w-7 h-7 rounded-lg border border-[#E5E7EB] bg-white hover:bg-[#F1F5F9] disabled:opacity-40 flex items-center justify-center text-[#111827]"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`Supprimer ${item.name}`}
+                                  onClick={() => onRemoveConsumption?.(stay, item.id)}
+                                  className="w-7 h-7 rounded-lg flex items-center justify-center text-[#9CA3AF] hover:text-[#DC2626] hover:bg-[#FEF2F2]"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Category filter chips */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                    {(['all', ...PRODUCT_CATEGORIES] as const).map((cat) => {
+                      const active = catFilter === cat;
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setCatFilter(cat)}
+                          className={`h-7 px-2.5 rounded-full text-[11px] font-semibold shrink-0 border transition-colors ${
+                            active
+                              ? 'bg-[#111827] border-[#111827] text-white'
+                              : 'bg-white border-[#E5E7EB] text-[#4B5563] hover:bg-[#F9FAFB]'
+                          }`}
+                        >
+                          {cat === 'all' ? 'Tout' : cat}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Quick-add product catalog */}
+                  {activeProducts.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-[#CBD5E1] p-4 text-center text-xs text-[#6B7280]">
+                      Aucun article actif dans cette catégorie. Ajoutez vos produits dans Réglages &gt; Stock &amp; Minibar.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2">
+                      {activeProducts.map((p) => {
+                        const outOfStock = p.stockQty <= 0;
+                        const lowStock = !outOfStock && p.stockQty <= p.minAlert;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            disabled={outOfStock}
+                            onClick={() => onAddConsumption?.(stay, p)}
+                            className={`text-left rounded-xl border p-2.5 transition-all ${
+                              outOfStock
+                                ? 'bg-[#F9FAFB] border-[#E5E7EB] opacity-55 cursor-not-allowed'
+                                : 'bg-white border-[#E5E7EB] hover:border-[#2563EB] hover:bg-[#EFF6FF]/40 active:scale-[0.98]'
+                            }`}
+                          >
+                            <p className="text-xs font-semibold text-[#111827] leading-tight line-clamp-2">
+                              {p.name}
+                            </p>
+                            <div className="mt-1.5 flex items-center justify-between gap-1">
+                              <span className="text-[11px] font-bold text-[#2563EB] tabular-nums">
+                                {formatFCFA(p.unitPrice)}
+                              </span>
+                              <span
+                                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded tabular-nums ${
+                                  outOfStock
+                                    ? 'bg-[#FEF2F2] text-[#DC2626]'
+                                    : lowStock
+                                    ? 'bg-[#FFFBEB] text-[#B45309]'
+                                    : 'bg-[#F1F5F9] text-[#475569]'
+                                }`}
+                              >
+                                {outOfStock ? 'Rupture' : `Stock: ${p.stockQty}`}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Stay total & receipt shortcut */}
+                  <div className="pt-2 border-t border-[#F1F5F9] space-y-2">
+                    <div className="flex items-center justify-between text-xs tabular-nums">
+                      <span className="text-[#4B5563]">
+                        Total séjour (extras : {formatFCFA(extrasTotal)})
+                      </span>
+                      <span className="text-sm font-bold text-[#111827]">
+                        {formatFCFA(stay.amount)}
+                      </span>
+                    </div>
+                    {stayRemaining > 0 && (
+                      <div className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] text-[11px] tabular-nums">
+                        <span className="text-[#92400E] font-medium">Reste à encaisser</span>
+                        <span className="text-[#B45309] font-bold">{formatFCFA(stayRemaining)}</span>
+                      </div>
+                    )}
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onOpenReceipt(stay)}
+                        className="flex-1 h-10 rounded-xl border border-[#E5E7EB] bg-white hover:bg-[#F6F7F9] text-xs font-semibold text-[#111827] inline-flex items-center justify-center gap-1.5"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        <span>Voir reçu avec extras</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onClose}
+                        className="h-10 px-4 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937]"
+                      >
+                        Terminer
+                      </button>
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
         ) : (
           <form onSubmit={handleSaveEdit} className="p-5 space-y-3.5">
             <label className="block">

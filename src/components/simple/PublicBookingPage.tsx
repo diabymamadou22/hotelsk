@@ -9,7 +9,11 @@ import {
   Phone,
   X,
 } from 'lucide-react';
-import { fetchPublicHotelCatalog, submitPublicBookingRequest } from '../../lib/cloudSync';
+import {
+  fetchPublicHotelCatalog,
+  fetchPublicHotelGallery,
+  submitPublicBookingRequest,
+} from '../../lib/cloudSync';
 import { formatDateTime, formatFCFA, safeId } from '../../lib/format';
 import { BRAND_IMAGES } from '../../lib/seedData';
 import {
@@ -52,6 +56,7 @@ export function PublicBookingPage({
   });
   const [loadingCloud, setLoadingCloud] = useState(Boolean(cloudHotelIdParam));
   const [usingCloud, setUsingCloud] = useState(false);
+  const [publicGalleryMap, setPublicGalleryMap] = useState<Record<string, string>>({});
 
   const [selectedRoom, setSelectedRoom] = useState<SimpleRoom | null>(null);
   const [guestName, setGuestName] = useState('');
@@ -87,9 +92,15 @@ export function PublicBookingPage({
     }
     let active = true;
     setLoadingCloud(true);
-    fetchPublicHotelCatalog(cloudHotelIdParam)
-      .then((data) => {
+    Promise.all([
+      fetchPublicHotelCatalog(cloudHotelIdParam),
+      fetchPublicHotelGallery(cloudHotelIdParam),
+    ])
+      .then(([data, galleryMap]) => {
         if (!active) return;
+        if (galleryMap && Object.keys(galleryMap).length > 0) {
+          setPublicGalleryMap(galleryMap);
+        }
         if (data && data.rooms.length > 0) {
           setLiveRooms(data.rooms);
           setLiveMeta({
@@ -110,6 +121,14 @@ export function PublicBookingPage({
       active = false;
     };
   }, [cloudHotelIdParam]);
+
+  const resolvePublicRoomImage = (url?: string): string => {
+    if (!url) return BRAND_IMAGES.chambreAmbre;
+    if (url.startsWith('custom-img:') && publicGalleryMap[url]) {
+      return publicGalleryMap[url];
+    }
+    return resolveUrl(url) || BRAND_IMAGES.chambreAmbre;
+  };
 
   const logoSrc = usingCloud ? undefined : resolveUrl(settings.receiptLogoUrl);
   const totalMinutes = Math.max(
@@ -201,19 +220,31 @@ export function PublicBookingPage({
   };
 
   return (
-    <div className="h-[100dvh] w-full bg-[#F6F7F9] text-[#111827] flex flex-col overflow-hidden">
-      <header className="shrink-0 z-30 pt-safe px-safe bg-white/95 backdrop-blur-md border-b border-[#E5E7EB]">
+    <div className="h-[100dvh] w-full bg-[#0B0D11] text-[#F8F6F1] flex flex-col overflow-hidden relative">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 top-0 h-72 bg-[radial-gradient(ellipse_at_top,rgba(214,180,120,0.14),transparent_70%)]"
+      />
+      <header className="relative shrink-0 z-30 pt-safe px-safe bg-[#0D1016]/90 backdrop-blur-md border-b border-white/10">
         <div className="max-w-5xl h-14 sm:h-16 mx-auto px-4 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            {logoSrc && (
+            {logoSrc ? (
               <img
                 src={logoSrc}
                 alt={liveMeta.hotelName}
                 referrerPolicy="no-referrer"
-                className="h-8 w-auto object-contain shrink-0"
+                className="h-8 w-auto object-contain shrink-0 rounded-md"
               />
+            ) : (
+              <div className="w-9 h-9 rounded-full p-0.5 border border-[#D6B478]/40 bg-[#14171E] shrink-0">
+                <img
+                  src="/pwa-192x192.png"
+                  alt={liveMeta.hotelName}
+                  className="w-full h-full rounded-full object-cover"
+                />
+              </div>
             )}
-            <span className="font-display text-xl sm:text-2xl font-bold tracking-tight text-[#111827] truncate">
+            <span className="font-display text-xl sm:text-2xl font-bold tracking-tight text-[#F8F6F1] truncate">
               {liveMeta.hotelName}
             </span>
           </div>
@@ -221,7 +252,7 @@ export function PublicBookingPage({
             {hotelHasPhone && (
               <a
                 href={buildTelHref(liveMeta.hotelPhone)}
-                className="h-9 px-3.5 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5 whitespace-nowrap"
+                className="h-9 px-3.5 rounded-xl bg-[#E3C58E] text-[#0B0D11] text-xs font-bold hover:bg-[#ECD3A3] inline-flex items-center gap-1.5 whitespace-nowrap"
               >
                 <Phone className="w-3.5 h-3.5" />
                 <span>Appeler</span>
@@ -231,7 +262,7 @@ export function PublicBookingPage({
               <button
                 type="button"
                 onClick={onExitToManager}
-                className="h-9 px-3 rounded-xl border border-[#E5E7EB] bg-white text-xs font-medium text-[#4B5563] hover:text-[#111827] inline-flex items-center gap-1 whitespace-nowrap"
+                className="h-9 px-3 rounded-xl border border-white/15 bg-white/[0.06] text-xs font-medium text-[#E5E0D8] hover:bg-white/10 inline-flex items-center gap-1 whitespace-nowrap"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>Gérant</span>
@@ -241,23 +272,23 @@ export function PublicBookingPage({
         </div>
       </header>
 
-      <main className="flex-1 min-h-0 overflow-y-auto app-scroll px-safe pb-safe w-full">
-        <div className="max-w-5xl w-full mx-auto px-3 sm:px-5 py-3.5 sm:py-5 space-y-4">
-        <section className="space-y-1">
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#111827] tracking-tight">
+      <main className="relative flex-1 min-h-0 overflow-y-auto app-scroll px-safe pb-safe w-full">
+        <div className="max-w-5xl w-full mx-auto px-3 sm:px-5 py-5 sm:py-7 space-y-5">
+        <section className="space-y-1.5">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#F8F6F1] tracking-tight">
             Réserver une chambre
           </h1>
           {(liveMeta.hotelAddress || liveMeta.hotelPhone) && (
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-1 text-xs text-[#6B7280]">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-1 text-xs text-[#B8AEA0]">
               {liveMeta.hotelAddress && (
                 <span className="inline-flex items-center gap-1.5">
-                  <MapPin className="w-3.5 h-3.5" />
+                  <MapPin className="w-3.5 h-3.5 text-[#D6B478]" />
                   <span>{liveMeta.hotelAddress}</span>
                 </span>
               )}
               {liveMeta.hotelPhone && (
                 <span className="inline-flex items-center gap-1.5 font-mono">
-                  <Phone className="w-3.5 h-3.5" />
+                  <Phone className="w-3.5 h-3.5 text-[#D6B478]" />
                   <span>{liveMeta.hotelPhone}</span>
                 </span>
               )}
@@ -266,7 +297,7 @@ export function PublicBookingPage({
         </section>
 
         {loadingCloud ? (
-          <div className="bg-white border border-[#E5E7EB] rounded-2xl p-10 text-center text-sm text-[#6B7280]">
+          <div className="bg-[#14171E] border border-white/10 rounded-2xl p-10 text-center text-sm text-[#B8AEA0]">
             Chargement des chambres et tarifs en direct…
           </div>
         ) : (
@@ -278,11 +309,11 @@ export function PublicBookingPage({
                 return (
                   <article
                     key={room.id}
-                    className="bg-white border border-[#E5E7EB] rounded-2xl overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex flex-col"
+                    className="bg-[#14171E] border border-white/10 rounded-2xl overflow-hidden shadow-[0_18px_40px_rgba(0,0,0,0.35)] flex flex-col"
                   >
-                    <div className="aspect-[16/10] bg-[#EFF1F5] overflow-hidden">
+                    <div className="aspect-[16/10] bg-[#1C2029] overflow-hidden">
                       <img
-                        src={resolveUrl(room.imageUrl) || BRAND_IMAGES.chambreAmbre}
+                        src={resolvePublicRoomImage(room.imageUrl)}
                         alt={room.name}
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
@@ -291,32 +322,32 @@ export function PublicBookingPage({
                     <div className="p-4 flex-1 flex flex-col justify-between gap-4">
                       <div>
                         <div className="flex items-start justify-between gap-2">
-                          <h2 className="font-display text-xl font-bold text-[#111827] leading-tight">
+                          <h2 className="font-display text-xl font-bold text-[#F8F6F1] leading-tight">
                             Ch. {room.number} · {room.name}
                           </h2>
                           <span
                             className={`text-[11px] font-semibold shrink-0 ${
-                              isFree ? 'text-[#059669]' : 'text-[#6B7280]'
+                              isFree ? 'text-[#4ADE80]' : 'text-[#FCD34D]'
                             }`}
                           >
-                            {isFree ? 'Disponible' : 'Sur demande'}
+                            {isFree ? 'Libre' : 'Sur demande'}
                           </span>
                         </div>
-                        <p className="text-xs text-[#6B7280] mt-1">{room.category}</p>
+                        <p className="text-xs text-[#9B9488] mt-1">{room.category}</p>
                         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 mt-3 text-xs tabular-nums">
-                          <span className="font-mono text-base font-bold text-[#111827]">
+                          <span className="font-mono text-base font-bold text-[#E3C58E]">
                             {formatFCFA(room.rate1h)} / h
                           </span>
-                          <span className="text-[#6B7280]">2 h : {formatFCFA(room.rate2h)}</span>
-                          <span className="text-[#6B7280]">Nuitée : {formatFCFA(room.rateNight)}</span>
+                          <span className="text-[#9B9488]">2 h : {formatFCFA(room.rate2h)}</span>
+                          <span className="text-[#9B9488]">Nuitée : {formatFCFA(room.rateNight)}</span>
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => openRoom(room)}
-                        className="w-full h-10 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] transition-colors"
+                        className="w-full h-11 rounded-xl bg-[#E3C58E] text-[#0B0D11] text-sm font-bold hover:bg-[#ECD3A3] transition-colors"
                       >
-                        Réserver cette chambre
+                        {isFree ? 'Réserver cette chambre' : 'Demander un créneau'}
                       </button>
                     </div>
                   </article>
@@ -329,7 +360,7 @@ export function PublicBookingPage({
 
       {selectedRoom && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#111827]/55 backdrop-blur-xs p-0 sm:p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0B0D11]/75 backdrop-blur-sm p-0 sm:p-4"
           role="dialog"
           aria-modal="true"
         >

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Search, ShieldCheck, Trash2 } from 'lucide-react';
+import { Search, ShieldCheck } from 'lucide-react';
 import { formatDateTime } from '../../lib/format';
 import { AuditLogCategory, AuditLogItem } from '../../lib/simpleStore';
 
@@ -26,16 +26,13 @@ const CATEGORY_TONES: Record<AuditLogCategory, string> = {
 
 export function AuditLogPanel({
   entries,
-  isManager,
-  onClear,
 }: {
   entries: AuditLogItem[];
-  isManager: boolean;
-  onClear: () => void;
+  isManager?: boolean;
+  onClear?: () => void;
 }) {
   const [category, setCategory] = useState<'all' | AuditLogCategory>('all');
   const [search, setSearch] = useState('');
-  const [confirmClear, setConfirmClear] = useState(false);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -57,41 +54,9 @@ export function AuditLogPanel({
         <div className="flex items-center gap-2 text-xs text-[#6B7280]">
           <ShieldCheck className="w-4 h-4 text-[#059669]" />
           <span>
-            Trace automatique des annulations, modifications de prix, suppressions, ménages et clôtures de caisse.
+            Trace protégée (non effaçable) des annulations, encaissements, modifications de prix, ménages et clôtures de caisse.
           </span>
         </div>
-        {isManager && entries.length > 0 && (
-          confirmClear ? (
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  onClear();
-                  setConfirmClear(false);
-                }}
-                className="h-8 px-3 rounded-lg bg-[#DC2626] text-white text-xs font-semibold hover:bg-[#B91C1C]"
-              >
-                Confirmer
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmClear(false)}
-                className="h-8 px-2.5 rounded-lg border border-[#E5E7EB] bg-white text-xs font-medium text-[#4B5563]"
-              >
-                Annuler
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setConfirmClear(true)}
-              className="h-8 px-3 rounded-lg border border-[#E5E7EB] bg-white text-xs font-medium text-[#DC2626] hover:bg-[#FEF2F2] inline-flex items-center gap-1.5"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Vider le journal</span>
-            </button>
-          )
-        )}
       </div>
 
       {/* Filter & search bar */}
@@ -158,7 +123,13 @@ export function AuditLogPanel({
                 <p className="font-medium text-[#374151]">
                   {item.actorName}{' '}
                   <span className="font-normal text-[#9CA3AF]">
-                    ({item.actorRole === 'gerant' ? 'Gérant' : 'Réception'})
+                    (
+                    {item.actorRole === 'gerant'
+                      ? 'Gérant'
+                      : item.actorRole === 'menage'
+                      ? 'Ménage'
+                      : 'Réception'}
+                    )
                   </span>
                 </p>
                 <p>{formatDateTime(item.createdAt)}</p>

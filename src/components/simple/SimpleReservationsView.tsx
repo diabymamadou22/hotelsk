@@ -321,38 +321,30 @@ export function SimpleReservationsView({
                 <span className="ml-1.5 text-[11px] font-semibold text-[#059669]">· En ligne</span>
               )}
             </p>
-            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setQrOpen(true)}
-                className="h-9 px-3 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5 whitespace-nowrap"
+                className="h-10 px-3.5 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5 whitespace-nowrap"
               >
-                <QrCode className="w-3.5 h-3.5" />
+                <QrCode className="w-4 h-4" />
                 <span>QR code</span>
               </button>
               <button
                 type="button"
                 onClick={handleCopyPublicLink}
-                className="h-9 px-3 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-xs font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE] inline-flex items-center gap-1.5 whitespace-nowrap"
+                className="h-10 px-3.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-xs font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE] inline-flex items-center gap-1.5 whitespace-nowrap"
               >
-                {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
-                <span>{copiedLink ? 'Lien copié' : 'Copier lien client'}</span>
+                {copiedLink ? <Check className="w-4 h-4" /> : <Link2 className="w-4 h-4" />}
+                <span>{copiedLink ? 'Lien copié' : 'Copier lien'}</span>
               </button>
               <button
                 type="button"
                 onClick={onOpenPublicPage}
-                className="h-9 px-3 rounded-xl bg-white border border-[#E5E7EB] text-xs font-semibold text-[#111827] hover:bg-[#F6F7F9] inline-flex items-center gap-1.5 whitespace-nowrap"
+                className="h-10 px-3.5 rounded-xl bg-white border border-[#E5E7EB] text-xs font-semibold text-[#111827] hover:bg-[#F6F7F9] inline-flex items-center gap-1.5 whitespace-nowrap"
               >
-                <ExternalLink className="w-3.5 h-3.5" />
+                <ExternalLink className="w-4 h-4" />
                 <span>Voir page</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleCopyBookingText}
-                className="h-9 px-3 rounded-xl bg-white border border-[#E5E7EB] text-xs font-medium text-[#4B5563] hover:bg-[#F6F7F9] inline-flex items-center gap-1.5 whitespace-nowrap"
-              >
-                {copiedContact ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copiedContact ? 'Copié' : 'Texte'}</span>
               </button>
             </div>
           </div>

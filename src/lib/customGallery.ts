@@ -108,9 +108,9 @@ export async function removeCustomGalleryImage(id: string): Promise<void> {
 
 /**
  * Resizes and compresses an uploaded image file to a fast JPEG data URL
- * suitable for offline PWA & IndexedDB storage.
+ * suitable for offline IndexedDB storage and cross-device Firestore sync.
  */
-export function compressImageFile(file: File, maxDimension = 1280, quality = 0.84): Promise<string> {
+export function compressImageFile(file: File, maxDimension = 720, quality = 0.72): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Impossible de lire ce fichier image.'));
@@ -119,22 +119,29 @@ export function compressImageFile(file: File, maxDimension = 1280, quality = 0.8
       const img = new Image();
       img.onerror = () => reject(new Error('Format d’image non pris en charge.'));
       img.onload = () => {
-        let { width, height } = img;
-        if (width > maxDimension || height > maxDimension) {
-          const ratio = Math.min(maxDimension / width, maxDimension / height);
-          width = Math.round(width * ratio);
-          height = Math.round(height * ratio);
+        const render = (maxDim: number, q: number): string => {
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            const ratio = Math.min(maxDim / width, maxDim / height);
+            width = Math.max(1, Math.round(width * ratio));
+            height = Math.max(1, Math.round(height * ratio));
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return dataUrl;
+          ctx.drawImage(img, 0, 0, width, height);
+          return canvas.toDataURL('image/jpeg', q);
+        };
+        let out = render(maxDimension, quality);
+        if (out.length > 150000) {
+          out = render(540, 0.58);
         }
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(dataUrl);
-          return;
+        if (out.length > 220000) {
+          out = render(420, 0.5);
         }
-        ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', quality));
+        resolve(out);
       };
       img.src = dataUrl;
     };
@@ -148,7 +155,7 @@ export async function createCustomImageEntry(
   category = 'Mes images'
 ): Promise<CustomGalleryImage> {
   const id = safeId('img');
-  const dataUrl = await compressImageFile(file);
+  const dataUrl = await compressImageFile(file, 720, 0.72);
   const cleanName = (label || file.name.replace(/\.[^.]+$/, '') || 'Photo importée').slice(0, 80);
   const entry: CustomGalleryImage = {
     id,

@@ -654,6 +654,20 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidHotelGalleryImage(data, ownerUid, imageId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'ref', 'label', 'category', 'dataUrl', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'ref', 'label', 'category', 'dataUrl', 'createdAt', 'updatedAt'])
+        && data.id == imageId && isValidId(data.id)
+        && data.ownerUid == ownerUid && isValidId(data.ownerUid)
+        && data.ref is string && data.ref.size() >= 1 && data.ref.size() <= 160
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 120
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && data.dataUrl is string && data.dataUrl.size() >= 20 && data.dataUrl.size() <= 240000
+        && data.dataUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is timestamp;
+    }
+
     function isValidPublicHotel(data, hotelId) {
       return data.keys().hasAll(['hotelId', 'hotelName', 'updatedAt'])
         && data.keys().hasOnly(['hotelId', 'hotelName', 'hotelPhone', 'hotelAddress', 'updatedAt'])
@@ -709,7 +723,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'passId', 'hotelId', 'hotelName', 'hotelPhone', 'stayId', 'roomNumber', 'roomName',
           'durationLabel', 'startedAt', 'endsAt', 'rate1h', 'rate2h', 'rate3h',
-          'amount', 'depositAmount', 'status', 'lastExtensionLabel', 'lastExtensionAmount', 'updatedAt'
+          'amount', 'depositAmount', 'status', 'lastExtensionLabel', 'lastExtensionAmount',
+          'wifiName', 'wifiPassword', 'extrasSummary', 'updatedAt'
         ])
         && data.passId == passId && isValidId(data.passId)
         && data.hotelId == hotelId && isValidId(data.hotelId)
@@ -729,6 +744,9 @@ service cloud.firestore {
         && data.status in ['en_cours', 'termine', 'annule']
         && (!('lastExtensionLabel' in data) || (data.lastExtensionLabel is string && data.lastExtensionLabel.size() <= 40))
         && (!('lastExtensionAmount' in data) || (data.lastExtensionAmount is number && data.lastExtensionAmount >= 0 && data.lastExtensionAmount <= 100000000))
+        && (!('wifiName' in data) || (data.wifiName is string && data.wifiName.size() <= 60))
+        && (!('wifiPassword' in data) || (data.wifiPassword is string && data.wifiPassword.size() <= 60))
+        && (!('extrasSummary' in data) || (data.extrasSummary is string && data.extrasSummary.size() <= 280))
         && data.updatedAt is timestamp;
     }
 
@@ -739,7 +757,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'hotelId', 'passId', 'stayId', 'roomNumber', 'roomName',
-          'addMinutes', 'durationLabel', 'extraAmount', 'createdAt'
+          'addMinutes', 'durationLabel', 'extraAmount', 'paymentPreference', 'createdAt'
         ])
         && data.id == requestId && isValidId(data.id)
         && data.hotelId == hotelId && isValidId(data.hotelId)
@@ -750,7 +768,19 @@ service cloud.firestore {
         && data.addMinutes is number && data.addMinutes >= 15 && data.addMinutes <= 720
         && data.durationLabel is string && data.durationLabel.size() >= 1 && data.durationLabel.size() <= 40
         && data.extraAmount is number && data.extraAmount >= 0 && data.extraAmount <= 50000000
+        && (!('paymentPreference' in data) || data.paymentPreference in ['Espèces', 'Wave', 'Orange Money', 'MTN MoMo', 'Carte'])
         && data.createdAt is timestamp;
+    }
+
+    function isValidPublicGalleryImage(data, hotelId, imageId) {
+      return data.keys().hasAll(['id', 'hotelId', 'ref', 'dataUrl', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'hotelId', 'ref', 'dataUrl', 'updatedAt'])
+        && data.id == imageId && isValidId(data.id)
+        && data.hotelId == hotelId && isValidId(data.hotelId)
+        && data.ref is string && data.ref.size() >= 1 && data.ref.size() <= 160
+        && data.dataUrl is string && data.dataUrl.size() >= 20 && data.dataUrl.size() <= 240000
+        && data.dataUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        && data.updatedAt is timestamp;
     }
 
     // Shared real-time hotel workspace (owner + explicitly approved members)
@@ -884,6 +914,24 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isValidId(ownerUid) && isValidId(logId) && isHotelManager(ownerUid);
       }
+
+      match /products/{productId} {
+        allow get: if isValidId(ownerUid) && isValidId(productId) && isHotelMember(ownerUid);
+        allow list: if isHotelMember(ownerUid) && resource.data.ownerUid == ownerUid;
+        allow create, update: if isValidId(ownerUid) && isValidId(productId) && isHotelMember(ownerUid)
+          && isValidHotelSyncDoc(incoming(), ownerUid, productId)
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(ownerUid) && isValidId(productId) && isHotelManager(ownerUid);
+      }
+
+      match /gallery/{imageId} {
+        allow get: if isValidId(ownerUid) && isValidId(imageId) && isHotelMember(ownerUid);
+        allow list: if isHotelMember(ownerUid) && resource.data.ownerUid == ownerUid;
+        allow create, update: if isValidId(ownerUid) && isValidId(imageId) && isHotelMember(ownerUid)
+          && isValidHotelGalleryImage(incoming(), ownerUid, imageId)
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(ownerUid) && isValidId(imageId) && isHotelManager(ownerUid);
+      }
     }
 
     // Intentionally public non-PII hotel catalog for client booking links (?reserver=1&h={hotelId})
@@ -937,6 +985,16 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/publicHotels/$(hotelId)/stayPasses/$(incoming().passId)).data.status == 'en_cours';
         allow update: if false;
         allow delete: if isValidId(hotelId) && isValidId(requestId) && isHotelMember(hotelId);
+      }
+
+      // Non-PII compressed room photos so online booking guests see the real hotel photos
+      match /gallery/{imageId} {
+        allow get: if isValidId(hotelId) && isValidId(imageId);
+        allow list: if resource.data.hotelId == hotelId;
+        allow create, update: if isValidId(hotelId) && isValidId(imageId) && isHotelMember(hotelId)
+          && isValidPublicGalleryImage(incoming(), hotelId, imageId)
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(hotelId) && isValidId(imageId) && isHotelManager(hotelId);
       }
     }
 

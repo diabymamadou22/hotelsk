@@ -4,10 +4,12 @@ import {
   Check,
   Cloud,
   CloudOff,
+  Coffee,
   Copy,
   Download,
   FileText,
   Lock,
+  Minus,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -31,11 +33,14 @@ import { changePin, hashPin, isValidPinFormat } from '../../lib/pinAuth';
 import { BRAND_IMAGES } from '../../lib/seedData';
 import {
   FneInvoiceType,
+  PRODUCT_CATEGORIES,
   PaymentMethodSimple,
+  ProductCategory,
   SimpleRoom,
   SimpleSettings,
   StaffMember,
   StaffRole,
+  StockProduct,
   formatFneReference,
   formatSequentialReceiptNumber,
 } from '../../lib/simpleStore';
@@ -74,6 +79,7 @@ export function SimpleSettingsView({
   settings,
   rooms,
   staff,
+  products = [],
   isManager,
   cloudUserEmail,
   cloudSyncing,
@@ -92,6 +98,9 @@ export function SimpleSettingsView({
   onDeleteRoom,
   onAddStaff,
   onDeleteStaff,
+  onSaveProduct,
+  onAdjustProductStock,
+  onDeleteProduct,
   onAddCustomImage,
   onLockNow,
   onCloudSignIn,
@@ -109,6 +118,7 @@ export function SimpleSettingsView({
   settings: SimpleSettings;
   rooms: SimpleRoom[];
   staff: StaffMember[];
+  products?: StockProduct[];
   isManager: boolean;
   cloudUserEmail: string | null;
   cloudSyncing: boolean;
@@ -130,6 +140,9 @@ export function SimpleSettingsView({
   onDeleteRoom: (roomId: string) => void;
   onAddStaff: (member: StaffMember) => void;
   onDeleteStaff: (id: string) => void;
+  onSaveProduct?: (product: StockProduct) => void;
+  onAdjustProductStock?: (productId: string, delta: number) => void;
+  onDeleteProduct?: (productId: string) => void;
   onAddCustomImage: (img: CustomGalleryImage) => void;
   onLockNow: () => void;
   onCloudSignIn: () => void;
@@ -144,6 +157,7 @@ export function SimpleSettingsView({
   onResetDemo: () => void;
   onNotify: (msg: string, tone?: 'ok' | 'err' | 'warn') => void;
 }) {
+  const [settingsTab, setSettingsTab] = useState<'general' | 'rooms' | 'billing' | 'security'>('general');
   const [curPin, setCurPin] = useState('');
   const [newPin, setNewPin] = useState('');
   const [pinMsg, setPinMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -157,6 +171,14 @@ export function SimpleSettingsView({
   const [staffRole, setStaffRole] = useState<StaffRole>('reception');
   const [staffPin, setStaffPin] = useState('');
   const [staffErr, setStaffErr] = useState<string | null>(null);
+
+  // Stock & Minibar product form
+  const [prodName, setProdName] = useState('');
+  const [prodCat, setProdCat] = useState<ProductCategory>('Boissons');
+  const [prodPrice, setProdPrice] = useState('1000');
+  const [prodStock, setProdStock] = useState('12');
+  const [prodMinAlert, setProdMinAlert] = useState('4');
+  const [confirmDeleteProdId, setConfirmDeleteProdId] = useState<string | null>(null);
 
   const logoFileRef = useRef<HTMLInputElement | null>(null);
   const backupFileRef = useRef<HTMLInputElement | null>(null);
@@ -269,14 +291,47 @@ export function SimpleSettingsView({
 
   return (
     <div className="space-y-3 max-w-4xl">
-      <h1 className="font-display text-xl sm:text-2xl font-semibold text-[#111827] tracking-tight">
-        Réglages
-      </h1>
+      <div className="space-y-2.5">
+        <h1 className="font-display text-xl sm:text-2xl font-semibold text-[#111827] tracking-tight">
+          Réglages
+        </h1>
+        <div
+          className="flex items-center gap-1.5 overflow-x-auto pb-0.5 -mx-2.5 px-2.5 sm:mx-0 sm:px-0"
+          role="tablist"
+          aria-label="Sections des réglages"
+        >
+          {([
+            { id: 'general', label: 'Général' },
+            { id: 'rooms', label: 'Chambres & Stock' },
+            { id: 'billing', label: 'Tarifs & Reçu' },
+            { id: 'security', label: 'Sécurité & Alertes' },
+          ] as const).map((t) => {
+            const active = settingsTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setSettingsTab(t.id)}
+                className={`h-10 px-3.5 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  active
+                    ? 'bg-[#111827] border-[#111827] text-white'
+                    : 'bg-white border-[#E5E7EB] text-[#374151] hover:bg-[#F9FAFB]'
+                }`}
+              >
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       {/* Install as real mobile / desktop app */}
-      <InstallAppSettingsCard />
+      {settingsTab === 'general' && <InstallAppSettingsCard />}
 
       {/* Real-time Cloud Sync */}
+      {settingsTab === 'general' && (
       <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-2.5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -395,25 +450,6 @@ export function SimpleSettingsView({
                 )}
               </button>
             </div>
-            {cloudUserEmail && shareUrl && !domainMatchesHotel && (
-              <div className="flex flex-col sm:flex-row gap-2 pt-1">
-                <input
-                  type="text"
-                  readOnly
-                  value={shareUrl}
-                  aria-label="Lien direct alternatif"
-                  className="flex-1 h-8 px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] text-[11px] font-mono text-[#6B7280]"
-                />
-                <button
-                  type="button"
-                  onClick={handleCopyShareUrl}
-                  className="h-8 px-3 rounded-lg border border-[#E5E7EB] bg-white text-[11px] font-medium text-[#374151] hover:bg-[#F6F7F9] inline-flex items-center justify-center gap-1 whitespace-nowrap"
-                >
-                  {copiedShareLink ? <Check className="w-3 h-3 text-[#059669]" /> : <Copy className="w-3 h-3" />}
-                  <span>Lien ?h=</span>
-                </button>
-              </div>
-            )}
             <p className="text-[11px] text-[#6B7280]">
               Sur un domaine externe comme <strong>{domainHostname}</strong>, vérifiez qu’il est bien ajouté dans Firebase Console → Authentication → Settings → Domaines autorisés.
             </p>
@@ -478,8 +514,10 @@ export function SimpleSettingsView({
           </div>
         )}
       </section>
+      )}
 
-      {/* Rooms management */}
+      {/* Rooms management (compact single-row list — edit rates & photo via Modifier modal) */}
+      {settingsTab === 'rooms' && (
       <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-2.5">
         <div className="flex items-center justify-between gap-4">
           <div>
@@ -560,7 +598,7 @@ export function SimpleSettingsView({
                         <button
                           type="button"
                           onClick={() => onOpenEditRoom(r)}
-                          className="h-8 px-3 rounded-lg border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:bg-[#F6F7F9]"
+                          className="h-9 px-3.5 rounded-xl border border-[#E5E7EB] text-xs font-semibold text-[#111827] hover:bg-[#F6F7F9]"
                         >
                           Modifier
                         </button>
@@ -569,7 +607,7 @@ export function SimpleSettingsView({
                           onClick={() => setConfirmDeleteRoomId(r.id)}
                           aria-label={`Supprimer Chambre ${r.number}`}
                           title="Supprimer la chambre"
-                          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#6B7280] hover:text-[#DC2626] hover:bg-[#FEF2F2]"
+                          className="w-9 h-9 rounded-xl flex items-center justify-center text-[#6B7280] hover:text-[#DC2626] hover:bg-[#FEF2F2]"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -577,49 +615,293 @@ export function SimpleSettingsView({
                     )}
                   </div>
                 </div>
-
-                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
-                  {([
-                    { key: 'rate1h', label: '1 h (FCFA)' },
-                    { key: 'rate2h', label: '2 h' },
-                    { key: 'rate3h', label: '3 h' },
-                    { key: 'rate6h', label: '6 h' },
-                    { key: 'rateNight', label: 'Nuitée' },
-                  ] as const).map((field) => (
-                    <label key={field.key} className="block">
-                      <span
-                        className={`block text-[10px] font-medium mb-0.5 ${
-                          field.key === 'rate1h' ? 'text-[#1D4ED8] font-semibold' : 'text-[#6B7280]'
-                        }`}
-                      >
-                        {field.label}
-                      </span>
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        min={0}
-                        value={r[field.key]}
-                        onChange={(e) =>
-                          onUpdateRoomPrices(r.id, {
-                            [field.key]: Math.max(0, Number(e.target.value) || 0),
-                          })
-                        }
-                        className={`w-full h-8 px-2 rounded-lg border text-xs font-mono tabular-nums focus:bg-white focus:border-[#2563EB] ${
-                          field.key === 'rate1h'
-                            ? 'bg-[#EFF6FF] border-[#BFDBFE] font-semibold text-[#111827]'
-                            : 'bg-[#F6F7F9] border-[#E5E7EB] text-[#111827]'
-                        }`}
-                      />
-                    </label>
-                  ))}
-                </div>
               </div>
             ))}
           </div>
         )}
       </section>
+      )}
+
+      {/* Stock & Minibar management */}
+      {settingsTab === 'rooms' && (
+      <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-3">
+        {(() => {
+          const lowStockCount = products.filter((p) => p.active && p.stockQty <= p.minAlert).length;
+          const handleAddProduct = (e: React.FormEvent) => {
+            e.preventDefault();
+            const cleanName = prodName.trim();
+            if (!cleanName || !onSaveProduct) return;
+            onSaveProduct({
+              id: safeId('prd'),
+              name: cleanName.slice(0, 60),
+              category: prodCat,
+              unitPrice: Math.max(0, Math.round(Number(prodPrice) || 0)),
+              stockQty: Math.max(0, Math.floor(Number(prodStock) || 0)),
+              minAlert: Math.max(0, Math.floor(Number(prodMinAlert) || 0)),
+              active: true,
+            });
+            setProdName('');
+            setProdPrice('1000');
+            setProdStock('12');
+            setProdMinAlert('4');
+          };
+
+          return (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Coffee className="w-4 h-4 text-[#111827]" />
+                  <h2 className="font-display text-xl font-semibold text-[#111827]">
+                    Stock &amp; Minibar ({products.length})
+                  </h2>
+                  {lowStockCount > 0 && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A] tabular-nums">
+                      {lowStockCount} alerte{lowStockCount > 1 ? 's' : ''} stock
+                    </span>
+                  )}
+                </div>
+                <span className="text-[11px] text-[#6B7280]">
+                  Synchronisé entre tous vos appareils
+                </span>
+              </div>
+
+              {onSaveProduct && (
+                <form
+                  onSubmit={handleAddProduct}
+                  className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-end bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl p-2.5"
+                >
+                  <label className="col-span-2 sm:col-span-4 block">
+                    <span className="block text-[10px] font-medium text-[#4B5563] mb-0.5">
+                      Article / boisson
+                    </span>
+                    <input
+                      value={prodName}
+                      onChange={(e) => setProdName(e.target.value)}
+                      placeholder="Ex. Eau 0,5 L, Coca, Vin…"
+                      className="w-full h-8 px-2.5 rounded-lg bg-white border border-[#E5E7EB] text-xs text-[#111827]"
+                    />
+                  </label>
+                  <label className="col-span-1 sm:col-span-2 block">
+                    <span className="block text-[10px] font-medium text-[#4B5563] mb-0.5">
+                      Catégorie
+                    </span>
+                    <select
+                      value={prodCat}
+                      onChange={(e) => setProdCat(e.target.value as ProductCategory)}
+                      className="w-full h-8 px-2 rounded-lg bg-white border border-[#E5E7EB] text-xs text-[#111827]"
+                    >
+                      {PRODUCT_CATEGORIES.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="col-span-1 sm:col-span-2 block">
+                    <span className="block text-[10px] font-medium text-[#4B5563] mb-0.5">
+                      Prix (FCFA)
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      inputMode="numeric"
+                      value={prodPrice}
+                      onChange={(e) => setProdPrice(e.target.value)}
+                      className="w-full h-8 px-2 rounded-lg bg-white border border-[#E5E7EB] text-xs font-mono tabular-nums text-[#111827]"
+                    />
+                  </label>
+                  <label className="col-span-1 sm:col-span-1 block">
+                    <span className="block text-[10px] font-medium text-[#4B5563] mb-0.5">
+                      Stock
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      inputMode="numeric"
+                      value={prodStock}
+                      onChange={(e) => setProdStock(e.target.value)}
+                      className="w-full h-8 px-2 rounded-lg bg-white border border-[#E5E7EB] text-xs font-mono tabular-nums text-[#111827]"
+                    />
+                  </label>
+                  <label className="col-span-1 sm:col-span-1 block">
+                    <span className="block text-[10px] font-medium text-[#4B5563] mb-0.5">
+                      Alerte
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      inputMode="numeric"
+                      value={prodMinAlert}
+                      onChange={(e) => setProdMinAlert(e.target.value)}
+                      className="w-full h-8 px-2 rounded-lg bg-white border border-[#E5E7EB] text-xs font-mono tabular-nums text-[#111827]"
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={!prodName.trim()}
+                    className="col-span-2 sm:col-span-2 h-8 px-3 rounded-lg bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] disabled:opacity-40 inline-flex items-center justify-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Ajouter</span>
+                  </button>
+                </form>
+              )}
+
+              {products.length === 0 ? (
+                <p className="text-xs text-[#6B7280] py-2">
+                  Aucun article enregistré. Ajoutez vos boissons, snacks ou kits ci-dessus.
+                </p>
+              ) : (
+                <div className="divide-y divide-[#F1F5F9]">
+                  {products.map((p) => {
+                    const out = p.stockQty <= 0;
+                    const low = !out && p.stockQty <= p.minAlert;
+                    return (
+                      <div
+                        key={p.id}
+                        className="py-2.5 flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <p className="text-sm font-semibold text-[#111827] truncate">
+                              {p.name}
+                            </p>
+                            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[#F1F5F9] text-[#475569]">
+                              {p.category}
+                            </span>
+                            {(out || low) && (
+                              <span
+                                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                                  out
+                                    ? 'bg-[#FEF2F2] text-[#DC2626]'
+                                    : 'bg-[#FFFBEB] text-[#B45309]'
+                                }`}
+                              >
+                                {out ? 'Rupture' : 'Stock bas'}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                          <label className="flex items-center gap-1 text-[10px] text-[#6B7280]">
+                            <span>Prix</span>
+                            <input
+                              type="number"
+                              min={0}
+                              inputMode="numeric"
+                              value={p.unitPrice}
+                              onChange={(e) =>
+                                onSaveProduct?.({
+                                  ...p,
+                                  unitPrice: Math.max(0, Math.round(Number(e.target.value) || 0)),
+                                })
+                              }
+                              className="w-20 h-7 px-2 rounded-lg border border-[#E5E7EB] bg-[#F6F7F9] text-xs font-mono font-semibold text-[#111827] tabular-nums"
+                            />
+                          </label>
+
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              aria-label={`Retirer 1 ${p.name}`}
+                              onClick={() => onAdjustProductStock?.(p.id, -1)}
+                              className="w-7 h-7 rounded-lg border border-[#E5E7EB] bg-white hover:bg-[#F6F7F9] flex items-center justify-center text-[#111827]"
+                            >
+                              <Minus className="w-3 h-3" />
+                            </button>
+                            <input
+                              type="number"
+                              min={0}
+                              inputMode="numeric"
+                              aria-label={`Stock ${p.name}`}
+                              value={p.stockQty}
+                              onChange={(e) =>
+                                onSaveProduct?.({
+                                  ...p,
+                                  stockQty: Math.max(0, Math.floor(Number(e.target.value) || 0)),
+                                })
+                              }
+                              className={`w-12 h-7 text-center rounded-lg border text-xs font-mono font-bold tabular-nums ${
+                                out
+                                  ? 'border-[#FECACA] bg-[#FEF2F2] text-[#DC2626]'
+                                  : low
+                                  ? 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]'
+                                  : 'border-[#E5E7EB] bg-[#F6F7F9] text-[#111827]'
+                              }`}
+                            />
+                            <button
+                              type="button"
+                              aria-label={`Ajouter 1 ${p.name}`}
+                              onClick={() => onAdjustProductStock?.(p.id, 1)}
+                              className="w-7 h-7 rounded-lg border border-[#E5E7EB] bg-white hover:bg-[#F6F7F9] flex items-center justify-center text-[#111827]"
+                            >
+                              <Plus className="w-3 h-3" />
+                            </button>
+                          </div>
+
+                          <label className="hidden sm:flex items-center gap-1 text-[10px] text-[#6B7280]">
+                            <span>Alerte</span>
+                            <input
+                              type="number"
+                              min={0}
+                              inputMode="numeric"
+                              value={p.minAlert}
+                              onChange={(e) =>
+                                onSaveProduct?.({
+                                  ...p,
+                                  minAlert: Math.max(0, Math.floor(Number(e.target.value) || 0)),
+                                })
+                              }
+                              className="w-12 h-7 px-1.5 rounded-lg border border-[#E5E7EB] bg-[#F6F7F9] text-xs font-mono tabular-nums text-[#111827]"
+                            />
+                          </label>
+
+                          {onDeleteProduct &&
+                            (confirmDeleteProdId === p.id ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onDeleteProduct(p.id);
+                                    setConfirmDeleteProdId(null);
+                                  }}
+                                  className="h-7 px-2 rounded-lg bg-[#DC2626] text-white text-[10px] font-semibold"
+                                >
+                                  Oui
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteProdId(null)}
+                                  className="h-7 px-2 rounded-lg border border-[#E5E7EB] text-[10px] text-[#6B7280]"
+                                >
+                                  Non
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                aria-label={`Supprimer ${p.name}`}
+                                onClick={() => setConfirmDeleteProdId(p.id)}
+                                className="w-7 h-7 rounded-lg flex items-center justify-center text-[#9CA3AF] hover:text-[#DC2626] hover:bg-[#FEF2F2]"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          );
+        })()}
+      </section>
+      )}
 
       {/* Quick preferences */}
+      {settingsTab === 'general' && (
       <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-2.5">
         <h2 className="font-display text-xl font-semibold text-[#111827]">
           Préférences rapides au comptoir
@@ -681,8 +963,10 @@ export function SimpleSettingsView({
           />
         </div>
       </section>
+      )}
 
       {/* Dynamic pricing & loyalty rules */}
+      {settingsTab === 'billing' && (
       <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-2.5">
         <div>
           <h2 className="font-display text-xl font-semibold text-[#111827]">
@@ -869,8 +1153,10 @@ export function SimpleSettingsView({
           )}
         </div>
       </section>
+      )}
 
       {/* Housekeeping staff & timer defaults */}
+      {settingsTab === 'rooms' && (
       <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-2.5">
         <div>
           <h2 className="font-display text-xl font-semibold text-[#111827]">
@@ -922,8 +1208,10 @@ export function SimpleSettingsView({
           </label>
         </div>
       </section>
+      )}
 
       {/* Electronic normalized invoicing (FNE) */}
+      {settingsTab === 'billing' && (
       <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-2.5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -1133,8 +1421,10 @@ export function SimpleSettingsView({
           </div>
         )}
       </section>
+      )}
 
       {/* Multi-staff team & PINs */}
+      {settingsTab === 'security' && (
       <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-2.5">
         <div>
           <h2 className="font-display text-xl font-semibold text-[#111827] inline-flex items-center gap-2">
@@ -1165,6 +1455,7 @@ export function SimpleSettingsView({
               className="w-full h-10 px-2.5 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-xs"
             >
               <option value="reception">Réceptionniste</option>
+              <option value="menage">Ménage / Étages</option>
               <option value="gerant">Gérant (complet)</option>
             </select>
           </label>
@@ -1196,7 +1487,11 @@ export function SimpleSettingsView({
                 <div>
                   <span className="font-semibold text-[#111827]">{m.name}</span>
                   <span className="ml-2 text-[#6B7280]">
-                    {m.role === 'gerant' ? 'Gérant (accès complet)' : 'Réceptionniste'}
+                    {m.role === 'gerant'
+                      ? 'Gérant (accès complet)'
+                      : m.role === 'menage'
+                      ? 'Ménage / Étages'
+                      : 'Réceptionniste'}
                   </span>
                 </div>
                 <button
@@ -1211,8 +1506,10 @@ export function SimpleSettingsView({
           </div>
         )}
       </section>
+      )}
 
       {/* Alert & sound settings */}
+      {settingsTab === 'security' && (
       <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#F1F5F9]">
           <div>
@@ -1385,10 +1682,11 @@ export function SimpleSettingsView({
           </div>
         </div>
       </section>
+      )}
 
-      {/* Establishment & default PIN */}
-      <section className="grid md:grid-cols-2 gap-3">
-        <div className="bg-white border border-[#E5E7EB] rounded-xl p-3.5 space-y-2.5">
+      {/* Establishment info */}
+      {settingsTab === 'general' && (
+      <section className="bg-white border border-[#E5E7EB] rounded-xl p-3.5 space-y-2.5">
           <h2 className="font-display text-xl font-semibold text-[#111827]">Établissement</h2>
           <div>
             <label className="block text-xs font-medium text-[#374151] mb-1">Nom</label>
@@ -1445,9 +1743,12 @@ export function SimpleSettingsView({
               <span>Verrouiller maintenant</span>
             </button>
           )}
-        </div>
+      </section>
+      )}
 
-        <form onSubmit={handlePinSubmit} className="bg-white border border-[#E5E7EB] rounded-xl p-3.5 space-y-2.5">
+      {/* Primary Manager PIN */}
+      {settingsTab === 'security' && (
+      <form onSubmit={handlePinSubmit} className="bg-white border border-[#E5E7EB] rounded-xl p-3.5 space-y-2.5">
           <h2 className="font-display text-xl font-semibold text-[#111827]">
             Modifier le PIN Gérant principal
           </h2>
@@ -1495,9 +1796,10 @@ export function SimpleSettingsView({
             Enregistrer le code PIN
           </button>
         </form>
-      </section>
+      )}
 
       {/* Receipt 80mm customization */}
+      {settingsTab === 'billing' && (
       <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-2.5">
         <h2 className="font-display text-xl font-semibold text-[#111827]">Reçu client (80mm)</h2>
         <div className="flex flex-wrap items-center gap-4 pt-1">
@@ -1575,8 +1877,10 @@ export function SimpleSettingsView({
           className="w-full p-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm resize-none"
         />
       </section>
+      )}
 
       {/* Local backup & reset demo */}
+      {settingsTab === 'security' && (
       <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-2.5">
         <h2 className="font-display text-xl font-semibold text-[#111827]">
           Sauvegarde locale & remise à zéro
@@ -1649,6 +1953,7 @@ export function SimpleSettingsView({
           </div>
         </div>
       </section>
+      )}
     </div>
   );
 }

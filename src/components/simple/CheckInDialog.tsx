@@ -47,6 +47,7 @@ export function CheckInDialog({
     depositAmount: number;
     paymentMethod: PaymentMethodSimple;
     paymentDetail?: string;
+    paymentRef?: string;
     fneInvoiceType?: FneInvoiceType;
     clientNcc?: string;
     notes?: string;
@@ -66,6 +67,7 @@ export function CheckInDialog({
   const [notes, setNotes] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodSimple>(defaultPaymentMethod);
   const [paymentDetail, setPaymentDetail] = useState('Wave');
+  const [paymentRef, setPaymentRef] = useState('');
   const [fneInvoiceType, setFneInvoiceType] = useState<FneInvoiceType>(
     fneSettings?.defaultInvoiceType || 'B2C'
   );
@@ -87,6 +89,7 @@ export function CheckInDialog({
     setNotes('');
     setPaymentMethod(defaultPaymentMethod);
     setPaymentDetail('Wave');
+    setPaymentRef('');
     setFneInvoiceType(fneSettings?.defaultInvoiceType || 'B2C');
     setClientNcc('');
     setOpenReceiptAfter(true);
@@ -167,6 +170,9 @@ export function CheckInDialog({
       depositAmount: displayedDeposit,
       paymentMethod,
       ...(paymentMethod === 'Mobile Money' && paymentDetail ? { paymentDetail } : {}),
+      ...(paymentMethod === 'Mobile Money' && paymentRef.trim()
+        ? { paymentRef: paymentRef.trim().slice(0, 64) }
+        : {}),
       ...(fneSettings?.enabled ? { fneInvoiceType } : {}),
       ...(fneSettings?.enabled && clientNcc.trim() ? { clientNcc: clientNcc.trim().toUpperCase() } : {}),
       ...(notes.trim() ? { notes: notes.trim() } : {}),
@@ -449,26 +455,36 @@ export function CheckInDialog({
             </div>
 
             {paymentMethod === 'Mobile Money' && (
-              <div>
-                <label className="block text-xs font-medium text-[#374151] mb-1">
-                  Opérateur Mobile Money
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {MOBILE_MONEY_OPERATORS.map((op) => (
-                    <button
-                      key={op}
-                      type="button"
-                      onClick={() => setPaymentDetail(op)}
-                      className={`h-8 px-2.5 rounded-lg border text-xs font-medium transition-colors ${
-                        paymentDetail === op
-                          ? 'bg-[#111827] border-[#111827] text-white'
-                          : 'bg-[#F6F7F9] border-[#E5E7EB] text-[#374151] hover:bg-[#EFF1F5]'
-                      }`}
-                    >
-                      {op}
-                    </button>
-                  ))}
+              <div className="space-y-2">
+                <div>
+                  <label className="block text-xs font-medium text-[#374151] mb-1">
+                    Opérateur Mobile Money
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {MOBILE_MONEY_OPERATORS.map((op) => (
+                      <button
+                        key={op}
+                        type="button"
+                        onClick={() => setPaymentDetail(op)}
+                        className={`h-8 px-2.5 rounded-lg border text-xs font-medium transition-colors ${
+                          paymentDetail === op
+                            ? 'bg-[#111827] border-[#111827] text-white'
+                            : 'bg-[#F6F7F9] border-[#E5E7EB] text-[#374151] hover:bg-[#EFF1F5]'
+                        }`}
+                      >
+                        {op}
+                      </button>
+                    ))}
+                  </div>
                 </div>
+                <input
+                  type="text"
+                  value={paymentRef}
+                  onChange={(e) => setPaymentRef(e.target.value)}
+                  placeholder="Réf. transaction SMS (ex. T2410.1234 — optionnel)"
+                  maxLength={64}
+                  className="w-full h-9 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-xs font-mono text-[#111827]"
+                />
               </div>
             )}
 
