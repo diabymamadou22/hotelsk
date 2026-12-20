@@ -1,24 +1,20 @@
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Check,
   Copy,
   Download,
-  Lock,
+  FileDown,
   MessageCircle,
-  Plus,
   Printer,
   Search,
   Trash2,
-  Wallet,
+  X,
 } from 'lucide-react';
-import { exportToCsv, formatDateTime, formatFCFA, formatTimeShort, safeId } from '../../lib/format';
+import { exportToCsv, formatDateTime, formatFCFA, formatTimeShort } from '../../lib/format';
+import { exportActivityPdf } from '../../lib/pdfExport';
 import {
   AuditLogItem,
-  CashShift,
-  EXPENSE_CATEGORIES,
-  ExpenseCategory,
   ExpenseItem,
-  PaymentMethodSimple,
   SimpleRoom,
   SimpleSettings,
   StayHistoryItem,
@@ -31,7 +27,7 @@ import { AuditLogPanel } from './AuditLogPanel';
 import { ReceiptData } from './SimpleReceiptModal';
 import { StatisticsPanel } from './StatisticsPanel';
 
-type HistorySubTab = 'passages' | 'stats' | 'depenses' | 'caisse' | 'journal';
+type HistorySubTab = 'passages' | 'stats' | 'journal';
 type DateRange = 'today' | 'yesterday' | '7d' | '30d' | 'all';
 
 function isInRange(iso: string, range: DateRange, nowMs: number): boolean {
@@ -48,42 +44,30 @@ function isInRange(iso: string, range: DateRange, nowMs: number): boolean {
 export function SimpleHistoryView({
   history,
   expenses,
-  cashShifts,
   rooms,
   auditLog,
   settings,
   nowMs,
   isManager,
-  activeCashierName,
   onOpenReceipt,
   onDeleteHistoryItem,
   onSettleHistoryItem,
   onClear,
   onClearAuditLog,
-  onAddExpense,
-  onDeleteExpense,
-  onOpenShift,
-  onCloseShift,
   onNotify,
 }: {
   history: StayHistoryItem[];
   expenses: ExpenseItem[];
-  cashShifts: CashShift[];
   rooms: SimpleRoom[];
   auditLog: AuditLogItem[];
   settings: SimpleSettings;
   nowMs: number;
   isManager: boolean;
-  activeCashierName: string;
   onOpenReceipt: (receipt: ReceiptData) => void;
   onDeleteHistoryItem: (id: string) => void;
   onSettleHistoryItem?: (id: string) => void;
   onClear: () => void;
   onClearAuditLog: () => void;
-  onAddExpense: (item: ExpenseItem) => void;
-  onDeleteExpense: (id: string) => void;
-  onOpenShift: (openingFloat: number) => void;
-  onCloseShift: (shiftId: string, countedCash: number, notes: string) => void;
   onNotify: (msg: string, tone?: 'ok' | 'err' | 'warn') => void;
 }) {
   const [subTab, setSubTab] = useState<HistorySubTab>('passages');
@@ -92,17 +76,6 @@ export function SimpleHistoryView({
   const [onlyUnpaid, setOnlyUnpaid] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [copiedSummary, setCopiedSummary] = useState(false);
-
-  // Expense form
-  const [expLabel, setExpLabel] = useState('');
-  const [expCat, setExpCat] = useState<ExpenseCategory>('Ménage');
-  const [expAmount, setExpAmount] = useState('');
-  const [expMethod, setExpMethod] = useState<PaymentMethodSimple>('Espèces');
-
-  // Cash shift form
-  const [openingFloat, setOpeningFloat] = useState('0');
-  const [countedCash, setCountedCash] = useState('');
-  const [shiftNotes, setShiftNotes] = useState('');
 
   const unpaidCount = useMemo(
     () =>
@@ -244,16 +217,6 @@ export function SimpleHistoryView({
     };
   };
 
-  // Open cash shift live math
-  const openShift = cashShifts.find((s) => s.status === 'ouverte') || null;
-  const shiftStats = useMemo(() => {
-    if (!openShift) return null;
-    const openedMs = new Date(openShift.openedAt).getTime();
-    const shiftSales = history.filter((h) => new Date(h.endedAt).getTime() >= openedMs);
-    const shiftExps = expenses.filter((e) => new Date(e.createdAt).getTime() >= openedMs);
-    return computePaymentStats(shiftSales, shiftExps, openShift.openingFloat);
-  }, [openShift, history, expenses]);
-
   const todayDayKey = new Date(nowMs).toDateString();
   const todayPaymentStats = useMemo(() => {
     const dayItems = history.filter((h) => isSameLocalDay(h.endedAt, nowMs));
@@ -341,22 +304,26 @@ export function SimpleHistoryView({
     );
   };
 
-  const handleAddExpSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const num = Math.max(0, Math.round(Number(expAmount) || 0));
-    if (!expLabel.trim() || num <= 0) return;
-    onAddExpense({
-      id: safeId('exp'),
-      label: expLabel.trim(),
-      category: expCat,
-      amount: num,
-      paymentMethod: expMethod,
-      cashierName: activeCashierName,
-      createdAt: new Date().toISOString(),
-    });
-    setExpLabel('');
-    setExpAmount('');
-    onNotify(`Dépense enregistrée (-${formatFCFA(num)}).`);
+  const rangeLabelMap: Record<DateRange, string> = {
+    today: 'Aujourd’hui',
+    yesterday: 'Hier',
+    '7d': '7 jours',
+    '30d': '30 jours',
+    all: 'Tout',
+  };
+
+  const handleExportPdf = () => {
+    try {
+      exportActivityPdf({
+        settings,
+        periodLabel: rangeLabelMap[range],
+        history: filteredHistory,
+        expenses: filteredExpenses,
+      });
+      onNotify('Rapport PDF téléchargé.');
+    } catch {
+      onNotify('Impossible de générer le PDF.', 'err');
+    }
   };
 
   return (
@@ -364,9 +331,17 @@ export function SimpleHistoryView({
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="font-display text-xl sm:text-2xl font-semibold text-[#111827] tracking-tight">
-          Historique & Caisse
+          Historique
         </h1>
         <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleExportPdf}
+            className="h-9 px-3.5 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <FileDown className="w-3.5 h-3.5" />
+            <span>PDF</span>
+          </button>
           <button
             type="button"
             onClick={handleCopySummary}
@@ -397,14 +372,12 @@ export function SimpleHistoryView({
         </div>
       </div>
 
-      {/* Sub-tabs: Passages / Statistiques / Dépenses / Caisse / Journal */}
+      {/* Sub-tabs: Passages / Statistiques / Journal */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-1 p-1 bg-[#EAECEF] rounded-xl w-fit max-w-full overflow-x-auto">
           {([
             { id: 'passages', label: 'Passages' },
             { id: 'stats', label: 'Statistiques' },
-            { id: 'depenses', label: `Dépenses (${filteredExpenses.length})` },
-            { id: 'caisse', label: openShift ? 'Caisse (ouverte)' : 'Caisse' },
             { id: 'journal', label: `Journal (${auditLog.length})` },
           ] as const).map((t) => (
             <button
@@ -423,7 +396,7 @@ export function SimpleHistoryView({
         </div>
 
         {/* Date range filter */}
-        {(subTab === 'passages' || subTab === 'depenses') && (
+        {subTab === 'passages' && (
           <div className="flex items-center gap-1 overflow-x-auto max-w-full">
             {([
               { id: 'today', label: 'Aujourd’hui' },
@@ -522,14 +495,24 @@ export function SimpleHistoryView({
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[200px]">
-              <Search className="w-4 h-4 text-[#9CA3AF] absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-[#9CA3AF] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Rechercher client, chambre, reçu ou réf. paiement…"
-                className="w-full h-10 pl-9 pr-3 rounded-xl bg-white border border-[#E5E7EB] text-xs sm:text-sm text-[#111827] focus:border-[#2563EB]"
+                className="w-full h-10 pl-9 pr-9 rounded-xl bg-white border border-[#E5E7EB] text-xs sm:text-sm text-[#111827] focus:border-[#2563EB]"
               />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  aria-label="Effacer la recherche"
+                  className="w-8 h-8 rounded-lg flex items-center justify-center text-[#6B7280] hover:text-[#111827] absolute right-1 top-1/2 -translate-y-1/2"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
             </div>
             <button
               type="button"
@@ -580,17 +563,137 @@ export function SimpleHistoryView({
           </div>
 
           {filteredHistory.length === 0 ? (
-            <div className="bg-white border border-[#E5E7EB] rounded-2xl p-10 text-center">
+            <div className="bg-white border border-[#E5E7EB] rounded-2xl p-10 text-center space-y-3">
               <p className="font-display text-lg font-semibold text-[#111827]">
                 Aucun passage trouvé
               </p>
-              <p className="text-sm text-[#6B7280] mt-1">
+              <p className="text-sm text-[#6B7280]">
                 Changez la période ou la recherche pour voir vos anciens séjours.
               </p>
+              {range === 'today' && !search && !onlyUnpaid && history.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setRange('7d')}
+                  className="h-10 px-4 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-xs font-semibold text-[#111827] hover:bg-[#EFF1F5]"
+                >
+                  Voir les 7 derniers jours
+                </button>
+              )}
             </div>
           ) : (
-            <div className="bg-white border border-[#E5E7EB] rounded-2xl overflow-x-auto">
-              <table className="w-full text-left border-collapse min-w-[680px]">
+            <>
+              {/* Mobile stacked cards — zero horizontal panning */}
+              <div className="md:hidden space-y-2.5">
+                {filteredHistory.map((item) => {
+                  const { remaining } = getBalanceBreakdown(item.amount, item.depositAmount);
+                  const openItemReceipt = () =>
+                    onOpenReceipt({
+                      receiptNumber: item.receiptNumber || `REC-${item.id.slice(-4).toUpperCase()}`,
+                      roomNumber: item.roomNumber,
+                      roomName: item.roomName,
+                      guestName: item.guestName,
+                      ...(item.guestPhone ? { guestPhone: item.guestPhone } : {}),
+                      durationLabel: item.durationLabel,
+                      startedAt: item.startedAt,
+                      endedAt: item.endedAt,
+                      amount: item.amount,
+                      ...(typeof item.depositAmount === 'number'
+                        ? { depositAmount: item.depositAmount }
+                        : {}),
+                      paymentMethod: item.paymentMethod || 'Espèces',
+                      ...(item.paymentDetail ? { paymentDetail: item.paymentDetail } : {}),
+                      ...(item.paymentRef ? { paymentRef: item.paymentRef } : {}),
+                      ...(item.fneReference ? { fneReference: item.fneReference } : {}),
+                      ...(item.fneInvoiceType ? { fneInvoiceType: item.fneInvoiceType } : {}),
+                      ...(item.clientNcc ? { clientNcc: item.clientNcc } : {}),
+                      ...(item.cashierName ? { cashierName: item.cashierName } : {}),
+                      ...(item.consumptions && item.consumptions.length > 0
+                        ? { extras: item.consumptions }
+                        : {}),
+                      statusLabel: 'Terminé',
+                    });
+                  return (
+                    <article
+                      key={`m-${item.id}`}
+                      className="bg-white border border-[#E5E7EB] rounded-2xl p-3.5 space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-[#111827] truncate">
+                            Ch. {item.roomNumber} · {item.guestName}
+                          </p>
+                          <p className="text-[11px] text-[#6B7280] tabular-nums mt-0.5 truncate">
+                            {formatTimeShort(item.startedAt)} → {formatTimeShort(item.endedAt)} · {item.durationLabel}
+                            {item.extensions > 0 ? ` (+${item.extensions})` : ''}
+                          </p>
+                          <p className="text-[11px] text-[#4B5563] mt-0.5 truncate">
+                            {formatPaymentLabel(item.paymentMethod, item.paymentDetail)}
+                            {item.paymentRef ? ` · Réf. ${item.paymentRef}` : ''}
+                          </p>
+                        </div>
+                        <div className="text-right shrink-0 tabular-nums">
+                          <p className="font-mono text-sm font-bold text-[#111827]">
+                            {formatFCFA(item.amount)}
+                          </p>
+                          {remaining > 0 && (
+                            <p className="text-[11px] font-semibold text-[#DC2626]">
+                              Reste {formatFCFA(remaining)}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 pt-1 border-t border-[#F1F5F9]">
+                        <button
+                          type="button"
+                          onClick={openItemReceipt}
+                          className="flex-1 h-10 px-3 rounded-xl border border-[#E5E7EB] bg-white hover:bg-[#F6F7F9] text-xs font-semibold text-[#111827] inline-flex items-center justify-center gap-1.5"
+                        >
+                          <Printer className="w-4 h-4" />
+                          <span>Reçu</span>
+                        </button>
+                        {remaining > 0 && onSettleHistoryItem && (
+                          <button
+                            type="button"
+                            onClick={() => onSettleHistoryItem(item.id)}
+                            className="flex-1 h-10 px-3 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold inline-flex items-center justify-center gap-1"
+                          >
+                            <Check className="w-4 h-4" />
+                            <span>Encaisser</span>
+                          </button>
+                        )}
+                        {item.guestPhone && (
+                          <a
+                            href={buildWhatsAppHref(
+                              item.guestPhone,
+                              `Bonjour ${item.guestName}, merci pour votre passage en Chambre ${item.roomNumber}.`
+                            )}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`WhatsApp ${item.guestPhone}`}
+                            className="w-10 h-10 rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D] flex items-center justify-center shrink-0"
+                          >
+                            <MessageCircle className="w-4 h-4" />
+                          </a>
+                        )}
+                        {isManager && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteHistoryItem(item.id)}
+                            aria-label="Supprimer cette ligne"
+                            className="w-10 h-10 rounded-xl border border-transparent hover:border-[#FECACA] hover:bg-[#FEF2F2] text-[#9CA3AF] hover:text-[#DC2626] flex items-center justify-center shrink-0"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+
+              {/* Desktop table */}
+              <div className="hidden md:block bg-white border border-[#E5E7EB] rounded-2xl overflow-x-auto">
+                <table className="w-full text-left border-collapse min-w-[680px]">
                 <thead>
                   <tr className="border-b border-[#E5E7EB] text-xs font-medium text-[#6B7280]">
                     <th className="py-3 px-4">Chambre / Reçu</th>
@@ -724,463 +827,13 @@ export function SimpleHistoryView({
                   })}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </>
           )}
         </div>
       )}
 
-      {/* DEPENSES TAB */}
-      {subTab === 'depenses' && (
-        <div className="space-y-4">
-          <form
-            onSubmit={handleAddExpSubmit}
-            className="bg-white border border-[#E5E7EB] rounded-2xl p-4 grid sm:grid-cols-12 gap-2.5 items-end"
-          >
-            <label className="sm:col-span-4 block">
-              <span className="block text-[11px] font-medium text-[#374151] mb-1">
-                Libellé de la dépense
-              </span>
-              <input
-                value={expLabel}
-                onChange={(e) => setExpLabel(e.target.value)}
-                required
-                placeholder="Ex. Eau minérale, savon, plombier…"
-                className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm text-[#111827]"
-              />
-            </label>
-            <label className="sm:col-span-3 block">
-              <span className="block text-[11px] font-medium text-[#374151] mb-1">Catégorie</span>
-              <select
-                value={expCat}
-                onChange={(e) => setExpCat(e.target.value as ExpenseCategory)}
-                className="w-full h-10 px-2.5 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-xs text-[#111827]"
-              >
-                {EXPENSE_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="sm:col-span-2 block">
-              <span className="block text-[11px] font-medium text-[#374151] mb-1">Montant (FCFA)</span>
-              <input
-                type="number"
-                inputMode="numeric"
-                min={1}
-                required
-                value={expAmount}
-                onChange={(e) => setExpAmount(e.target.value)}
-                placeholder="5000"
-                className="w-full h-10 px-2.5 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono tabular-nums"
-              />
-            </label>
-            <label className="sm:col-span-2 block">
-              <span className="block text-[11px] font-medium text-[#374151] mb-1">Payé par</span>
-              <select
-                value={expMethod}
-                onChange={(e) => setExpMethod(e.target.value as PaymentMethodSimple)}
-                className="w-full h-10 px-2 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-xs text-[#111827]"
-              >
-                <option value="Espèces">Espèces</option>
-                <option value="Mobile Money">Mobile Money</option>
-                <option value="Carte">Carte</option>
-              </select>
-            </label>
-            <button
-              type="submit"
-              className="sm:col-span-1 h-10 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center justify-center"
-              title="Ajouter la dépense"
-            >
-              <Plus className="w-4 h-4" />
-            </button>
-          </form>
-
-          {filteredExpenses.length === 0 ? (
-            <div className="bg-white border border-[#E5E7EB] rounded-2xl p-10 text-center">
-              <p className="font-display text-lg font-semibold text-[#111827]">
-                Aucune dépense sur cette période
-              </p>
-              <p className="text-sm text-[#6B7280] mt-1">
-                Ajoutez vos achats (ménage, eau, électricité, réparations) pour suivre votre vrai bénéfice net.
-              </p>
-            </div>
-          ) : (
-            <div className="bg-white border border-[#E5E7EB] rounded-2xl divide-y divide-[#F1F5F9]">
-              {filteredExpenses.map((e) => (
-                <div key={e.id} className="px-4 py-3 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[#111827] truncate">{e.label}</p>
-                    <p className="text-[11px] text-[#6B7280] tabular-nums">
-                      {e.category} · {e.paymentMethod} · {formatDateTime(e.createdAt)}
-                      {e.cashierName ? ` · ${e.cashierName}` : ''}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span className="font-mono text-sm font-bold text-[#DC2626] tabular-nums">
-                      -{formatFCFA(e.amount)}
-                    </span>
-                    {isManager && (
-                      <button
-                        type="button"
-                        onClick={() => onDeleteExpense(e.id)}
-                        className="w-8 h-8 rounded-lg text-[#9CA3AF] hover:text-[#DC2626] hover:bg-[#FEF2F2] flex items-center justify-center"
-                        title="Supprimer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* CAISSE / SHIFTS TAB */}
-      {subTab === 'caisse' && (
-        <div className="space-y-4">
-          {(() => {
-            const detail = shiftStats || todayPaymentStats;
-            const total = Math.max(1, detail.totalCollected);
-            const cashPct = detail.totalCollected > 0 ? Math.round((detail.cashSales / total) * 100) : 0;
-            const mobilePct = detail.totalCollected > 0 ? Math.round((detail.mobileSales / total) * 100) : 0;
-            const cardPct = detail.totalCollected > 0 ? Math.max(0, 100 - cashPct - mobilePct) : 0;
-
-            return (
-              <div className="bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="font-display text-base font-semibold text-[#111827]">
-                      Détail des modes de paiement ({openShift ? 'session en cours' : 'aujourd’hui'})
-                    </h3>
-                    <p className="text-xs text-[#6B7280] mt-0.5 tabular-nums">
-                      Total encaissé : <strong className="text-[#111827]">{formatFCFA(detail.totalCollected)}</strong>
-                      {' · '}
-                      {detail.count} passage{detail.count > 1 ? 's' : ''}
-                      {detail.pendingDue > 0 && (
-                        <span className="text-[#DC2626] font-semibold">
-                          {' · '}Reste dû : {formatFCFA(detail.pendingDue)}
-                        </span>
-                      )}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Proportional stacked bar */}
-                {detail.totalCollected > 0 && (
-                  <div className="h-2.5 w-full rounded-full bg-[#F1F5F9] overflow-hidden flex">
-                    {detail.cashSales > 0 && (
-                      <div
-                        className="bg-[#059669] h-full"
-                        style={{ width: `${cashPct}%` }}
-                        title={`Espèces : ${cashPct}%`}
-                      />
-                    )}
-                    {detail.mobileSales > 0 && (
-                      <div
-                        className="bg-[#D97706] h-full"
-                        style={{ width: `${mobilePct}%` }}
-                        title={`Mobile Money : ${mobilePct}%`}
-                      />
-                    )}
-                    {detail.cardSales > 0 && (
-                      <div
-                        className="bg-[#2563EB] h-full"
-                        style={{ width: `${cardPct}%` }}
-                        title={`Carte : ${cardPct}%`}
-                      />
-                    )}
-                  </div>
-                )}
-
-                <div className="grid sm:grid-cols-3 gap-3 text-xs">
-                  {/* Espèces */}
-                  <div className="p-3.5 rounded-xl bg-[#ECFDF5]/60 border border-[#A7F3D0] space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-[#065F46]">Espèces</span>
-                      <span className="text-[11px] font-mono text-[#047857] tabular-nums">
-                        {cashPct}% · {detail.cashCount} op.
-                      </span>
-                    </div>
-                    <p className="font-mono text-lg font-bold text-[#111827] tabular-nums">
-                      {formatFCFA(detail.cashSales)}
-                    </p>
-                    {detail.cashExps > 0 && (
-                      <p className="text-[11px] text-[#DC2626] tabular-nums">
-                        Dépenses espèces : -{formatFCFA(detail.cashExps)}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Mobile Money + Operators */}
-                  <div className="p-3.5 rounded-xl bg-[#FFFBEB]/80 border border-[#FDE68A] space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-[#92400E]">Mobile Money</span>
-                      <span className="text-[11px] font-mono text-[#B45309] tabular-nums">
-                        {mobilePct}% · {detail.mobileCount} op.
-                      </span>
-                    </div>
-                    <p className="font-mono text-lg font-bold text-[#111827] tabular-nums">
-                      {formatFCFA(detail.mobileSales)}
-                    </p>
-                    {detail.mobileOps.length > 0 && (
-                      <div className="pt-1 border-t border-[#FDE68A]/70 space-y-0.5 text-[11px] text-[#78350F] tabular-nums">
-                        {detail.mobileOps.map(([op, info]) => (
-                          <div key={op} className="flex justify-between gap-2">
-                            <span>{op} ({info.count})</span>
-                            <span className="font-mono font-semibold">{formatFCFA(info.amount)}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    {detail.mobileExps > 0 && (
-                      <p className="text-[11px] text-[#DC2626] tabular-nums">
-                        Dépenses Mobile Money : -{formatFCFA(detail.mobileExps)}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Carte bancaire */}
-                  <div className="p-3.5 rounded-xl bg-[#EFF6FF]/80 border border-[#BFDBFE] space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-[#1E40AF]">Carte bancaire</span>
-                      <span className="text-[11px] font-mono text-[#1D4ED8] tabular-nums">
-                        {cardPct}% · {detail.cardCount} op.
-                      </span>
-                    </div>
-                    <p className="font-mono text-lg font-bold text-[#111827] tabular-nums">
-                      {formatFCFA(detail.cardSales)}
-                    </p>
-                    {detail.cardExps > 0 && (
-                      <p className="text-[11px] text-[#DC2626] tabular-nums">
-                        Dépenses carte : -{formatFCFA(detail.cardExps)}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              </div>
-            );
-          })()}
-
-          {openShift && shiftStats ? (
-            <div className="bg-white border border-[#BFDBFE] rounded-2xl p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wider text-[#2563EB]">
-                    Caisse ouverte
-                  </p>
-                  <p className="text-sm text-[#4B5563] mt-0.5 tabular-nums">
-                    Ouverte par <strong className="text-[#111827]">{openShift.openedBy}</strong> le{' '}
-                    {formatDateTime(openShift.openedAt)}
-                  </p>
-                </div>
-                <span className="font-mono text-sm font-bold text-[#111827] tabular-nums">
-                  Fond : {formatFCFA(openShift.openingFloat)}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-                <div className="p-3 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB]">
-                  <span className="text-[#6B7280] block">Ventes espèces</span>
-                  <span className="font-mono font-bold text-[#111827] tabular-nums">
-                    +{formatFCFA(shiftStats.cashSales)}
-                  </span>
-                </div>
-                <div className="p-3 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB]">
-                  <span className="text-[#6B7280] block">Dépenses espèces</span>
-                  <span className="font-mono font-bold text-[#DC2626] tabular-nums">
-                    -{formatFCFA(shiftStats.cashExps)}
-                  </span>
-                </div>
-                <div className="p-3 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB]">
-                  <span className="text-[#6B7280] block">Mobile Money / Carte</span>
-                  <span className="font-mono font-bold text-[#111827] tabular-nums">
-                    {formatFCFA(shiftStats.mobileSales + shiftStats.cardSales)}
-                  </span>
-                </div>
-                <div className="p-3 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE]">
-                  <span className="text-[#1E40AF] font-medium block">Attendu en tiroir</span>
-                  <span className="font-mono text-base font-bold text-[#1D4ED8] tabular-nums">
-                    {formatFCFA(shiftStats.expectedCash)}
-                  </span>
-                </div>
-              </div>
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const counted = Math.max(0, Math.round(Number(countedCash) || 0));
-                  onCloseShift(openShift.id, counted, shiftNotes.trim());
-                  setCountedCash('');
-                  setShiftNotes('');
-                }}
-                className="grid sm:grid-cols-3 gap-2.5 pt-2 border-t border-[#F1F5F9] items-end"
-              >
-                <label className="block">
-                  <span className="block text-xs font-medium text-[#374151] mb-1">
-                    Espèces comptées (FCFA)
-                  </span>
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    min={0}
-                    required
-                    value={countedCash}
-                    onChange={(e) => setCountedCash(e.target.value)}
-                    placeholder={String(shiftStats.expectedCash)}
-                    className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono font-bold tabular-nums"
-                  />
-                </label>
-                <label className="block">
-                  <span className="block text-xs font-medium text-[#374151] mb-1">
-                    Remarque (passation de quart)
-                  </span>
-                  <input
-                    value={shiftNotes}
-                    onChange={(e) => setShiftNotes(e.target.value)}
-                    placeholder="Ex. Passation équipe nuit…"
-                    className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm"
-                  />
-                </label>
-                <button
-                  type="submit"
-                  className="h-10 px-4 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center justify-center gap-1.5"
-                >
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>Clôturer la caisse</span>
-                </button>
-              </form>
-            </div>
-          ) : (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                onOpenShift(Math.max(0, Math.round(Number(openingFloat) || 0)));
-              }}
-              className="bg-white border border-[#E5E7EB] rounded-2xl p-5 flex flex-col sm:flex-row sm:items-end justify-between gap-4"
-            >
-              <div>
-                <h2 className="font-display text-lg font-semibold text-[#111827] inline-flex items-center gap-2">
-                  <Wallet className="w-5 h-5 text-[#2563EB]" />
-                  <span>Ouvrir une session de caisse</span>
-                </h2>
-                <p className="text-xs text-[#6B7280] mt-0.5">
-                  Indiquez le fond de caisse de départ pour suivre les écarts à la clôture.
-                </p>
-              </div>
-              <div className="flex items-end gap-2">
-                <label className="block">
-                  <span className="block text-[11px] font-medium text-[#374151] mb-1">
-                    Fond initial (FCFA)
-                  </span>
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    min={0}
-                    value={openingFloat}
-                    onChange={(e) => setOpeningFloat(e.target.value)}
-                    className="w-36 h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono tabular-nums"
-                  />
-                </label>
-                <button
-                  type="submit"
-                  className="h-10 px-4 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] whitespace-nowrap"
-                >
-                  Ouvrir
-                </button>
-              </div>
-            </form>
-          )}
-
-          {/* Closed shifts log */}
-          <div className="bg-white border border-[#E5E7EB] rounded-2xl divide-y divide-[#F1F5F9]">
-            <div className="px-4 py-3 text-xs font-semibold text-[#6B7280]">
-              Sessions de caisse récentes
-            </div>
-            {cashShifts.filter((s) => s.status === 'cloturee').length === 0 ? (
-              <p className="p-6 text-center text-xs text-[#6B7280]">
-                Aucune clôture enregistrée pour l’instant.
-              </p>
-            ) : (
-              cashShifts
-                .filter((s) => s.status === 'cloturee')
-                .map((s) => {
-                  const diff = s.difference || 0;
-                  const opEntries = Object.entries(s.mobileBreakdown || {});
-                  const shiftMsg = [
-                    `Rapport de caisse — ${settings.hotelName}`,
-                    `Opérateur : ${s.openedBy}`,
-                    `Période : ${formatDateTime(s.openedAt)} → ${s.closedAt ? formatTimeShort(s.closedAt) : ''}`,
-                    `Fond initial : ${formatFCFA(s.openingFloat)}`,
-                    `Espèces : ${formatFCFA(s.cashSalesTotal)}`,
-                    `Mobile Money : ${formatFCFA(s.mobileMoneyTotal)}${
-                      opEntries.length > 0
-                        ? ` (${opEntries.map(([k, v]) => `${k}: ${formatFCFA(v)}`).join(', ')})`
-                        : ''
-                    }`,
-                    `Carte : ${formatFCFA(s.cardTotal)}`,
-                    `Dépenses espèces : -${formatFCFA(s.expensesCashTotal)}`,
-                    `Attendu : ${formatFCFA(s.expectedCash)} · Compté : ${formatFCFA(s.countedCash || 0)}`,
-                    `Écart : ${diff > 0 ? '+' : ''}${formatFCFA(diff)}`,
-                    s.notes ? `Note : ${s.notes}` : '',
-                  ]
-                    .filter(Boolean)
-                    .join('\n');
-                  const shiftWaHref =
-                    hotelDigits.length >= 6
-                      ? buildWhatsAppHref(settings.hotelPhone, shiftMsg)
-                      : `https://wa.me/?text=${encodeURIComponent(shiftMsg)}`;
-                  return (
-                    <div key={s.id} className="px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                      <div className="space-y-0.5">
-                        <p className="font-semibold text-[#111827]">
-                          {s.openedBy} · {formatDateTime(s.openedAt)} → {s.closedAt ? formatTimeShort(s.closedAt) : ''}
-                        </p>
-                        <p className="text-[#4B5563] tabular-nums">
-                          Espèces {formatFCFA(s.cashSalesTotal)} · Mobile Money {formatFCFA(s.mobileMoneyTotal)} · Carte {formatFCFA(s.cardTotal)}
-                          {s.expensesCashTotal > 0 ? ` · Dép. esp. -${formatFCFA(s.expensesCashTotal)}` : ''}
-                        </p>
-                        {opEntries.length > 0 && (
-                          <p className="text-[11px] text-[#6B7280] tabular-nums">
-                            Détail Mobile Money : {opEntries.map(([k, v]) => `${k} ${formatFCFA(v)}`).join(' · ')}
-                          </p>
-                        )}
-                        <p className="text-[#6B7280] tabular-nums">
-                          Fond {formatFCFA(s.openingFloat)} · Attendu {formatFCFA(s.expectedCash)} · Compté {formatFCFA(s.countedCash || 0)}
-                          {s.notes ? ` · ${s.notes}` : ''}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span
-                          className={`font-mono font-bold tabular-nums whitespace-nowrap ${
-                            diff === 0
-                              ? 'text-[#059669]'
-                              : diff > 0
-                              ? 'text-[#2563EB]'
-                              : 'text-[#DC2626]'
-                          }`}
-                        >
-                          Écart : {diff > 0 ? '+' : ''}{formatFCFA(diff)}
-                        </span>
-                        <a
-                          href={shiftWaHref}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title="Envoyer ce rapport de caisse sur WhatsApp"
-                          className="w-8 h-8 rounded-lg border border-[#BBF7D0] bg-[#F0FDF4] hover:bg-[#DCFCE7] inline-flex items-center justify-center text-[#15803D]"
-                        >
-                          <MessageCircle className="w-3.5 h-3.5" />
-                        </a>
-                      </div>
-                    </div>
-                  );
-                })
-            )}
-          </div>
-        </div>
-      )}
+      {/* Dépenses et Caisse sont désormais dans l’onglet dédié Caisse */}
 
       {subTab === 'stats' && (
         <StatisticsPanel history={history} expenses={expenses} rooms={rooms} nowMs={nowMs} />

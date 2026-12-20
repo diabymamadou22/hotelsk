@@ -1,17 +1,12 @@
 import React, { useRef, useState } from 'react';
 import {
   Bell,
-  Check,
-  Cloud,
-  CloudOff,
   Coffee,
-  Copy,
   Download,
   FileText,
   Lock,
   Minus,
   Plus,
-  RefreshCw,
   RotateCcw,
   Trash2,
   Upload,
@@ -26,9 +21,9 @@ import {
   stopContinuousAlarm,
   unlockAudio,
 } from '../../lib/alarmSound';
-import { HotelMember, buildDomainUrl, buildHotelShareUrl } from '../../lib/cloudSync';
+import { HotelMember } from '../../lib/cloudSync';
 import { CustomGalleryImage, createCustomImageEntry } from '../../lib/customGallery';
-import { formatDateTime, formatFCFA, safeId } from '../../lib/format';
+import { formatFCFA, safeId } from '../../lib/format';
 import { changePin, hashPin, isValidPinFormat } from '../../lib/pinAuth';
 import { BRAND_IMAGES } from '../../lib/seedData';
 import {
@@ -111,6 +106,7 @@ export function SimpleSettingsView({
   onApproveMember,
   onRemoveMember,
   onExportBackup,
+  onExportPdf,
   onImportBackup,
   onResetDemo,
   onNotify,
@@ -153,6 +149,7 @@ export function SimpleSettingsView({
   onApproveMember: (member: HotelMember, role: 'reception' | 'gerant') => void;
   onRemoveMember: (memberUid: string) => void;
   onExportBackup: () => void;
+  onExportPdf?: () => void;
   onImportBackup: (rawJson: string) => boolean;
   onResetDemo: () => void;
   onNotify: (msg: string, tone?: 'ok' | 'err' | 'warn') => void;
@@ -163,8 +160,6 @@ export function SimpleSettingsView({
   const [pinMsg, setPinMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [confirmResetDemo, setConfirmResetDemo] = useState(false);
   const [confirmDeleteRoomId, setConfirmDeleteRoomId] = useState<string | null>(null);
-  const [copiedShareLink, setCopiedShareLink] = useState(false);
-  const [copiedDomainLink, setCopiedDomainLink] = useState(false);
 
   // Staff member form
   const [staffName, setStaffName] = useState('');
@@ -182,34 +177,6 @@ export function SimpleSettingsView({
 
   const logoFileRef = useRef<HTMLInputElement | null>(null);
   const backupFileRef = useRef<HTMLInputElement | null>(null);
-
-  const domainUrl = buildDomainUrl();
-  const domainMatchesHotel = Boolean(cloudHotelId && domainBoundHotelId === cloudHotelId);
-  const shareUrl = cloudHotelId ? buildHotelShareUrl(cloudHotelId) : '';
-
-  const handleCopyDomainUrl = async () => {
-    if (!domainUrl) return;
-    try {
-      await navigator.clipboard.writeText(domainUrl);
-      setCopiedDomainLink(true);
-      onNotify('Lien du domaine copié.');
-      setTimeout(() => setCopiedDomainLink(false), 2500);
-    } catch {
-      onNotify('Impossible de copier automatiquement.', 'warn');
-    }
-  };
-
-  const handleCopyShareUrl = async () => {
-    if (!shareUrl) return;
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      setCopiedShareLink(true);
-      onNotify('Lien direct copié.');
-      setTimeout(() => setCopiedShareLink(false), 2500);
-    } catch {
-      onNotify('Impossible de copier automatiquement.', 'warn');
-    }
-  };
 
   const handlePinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -330,190 +297,63 @@ export function SimpleSettingsView({
       {/* Install as real mobile / desktop app */}
       {settingsTab === 'general' && <InstallAppSettingsCard />}
 
-      {/* Real-time Cloud Sync */}
-      {settingsTab === 'general' && (
-      <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-2.5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="font-display text-xl font-semibold text-[#111827] inline-flex items-center gap-2">
-              {cloudUserEmail ? (
-                <Cloud className={`w-5 h-5 ${cloudLiveActive ? 'text-[#059669]' : 'text-[#2563EB]'}`} />
-              ) : (
-                <CloudOff className="w-5 h-5 text-[#6B7280]" />
-              )}
-              <span>Synchronisation temps réel multi-appareils</span>
-            </h2>
-            <p className="text-xs text-[#6B7280] mt-0.5">
-              {cloudUserEmail
-                ? `${cloudLiveActive ? 'Auto' : 'Connecté'} : ${cloudUserEmail}${settings.cloudLastSyncAt ? ` · ${formatDateTime(settings.cloudLastSyncAt)}` : ''}`
-                : 'Connectez Google sur chaque appareil pour synchroniser en direct.'}
-            </p>
-          </div>
-          {cloudUserEmail ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={cloudSyncing}
-                onClick={onCloudPush}
-                className="h-9 px-3.5 rounded-xl bg-[#2563EB] text-white text-xs font-semibold hover:bg-[#1D4ED8] inline-flex items-center gap-1.5 disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${cloudSyncing ? 'animate-spin' : ''}`} />
-                <span>Forcer l’envoi</span>
-              </button>
-              <button
-                type="button"
-                disabled={cloudSyncing}
-                onClick={onCloudPull}
-                className="h-9 px-3 rounded-xl border border-[#E5E7EB] bg-white text-xs font-semibold text-[#111827] hover:bg-[#F6F7F9] disabled:opacity-50"
-              >
-                Récupérer
-              </button>
-              <button
-                type="button"
-                onClick={onCloudSignOut}
-                className="h-9 px-3 rounded-xl text-xs font-medium text-[#DC2626] hover:bg-[#FEF2F2]"
-              >
-                Déconnecter
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              disabled={cloudSyncing}
-              onClick={onCloudSignIn}
-              className="h-9 px-4 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
-            >
-              <Cloud className="w-3.5 h-3.5" />
-              <span>Connecter avec Google</span>
-            </button>
-          )}
-        </div>
-
-        {domainUrl && (
-          <div className="pt-3 border-t border-[#F1F5F9] space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-[#111827]">
-                Espace global partagé (téléphone, ordinateur & AI Studio)
-                <span
-                  className={`ml-2 text-[11px] font-medium ${
-                    domainMatchesHotel
-                      ? 'text-[#059669]'
-                      : domainBoundHotelId
-                      ? 'text-[#B45309]'
-                      : 'text-[#6B7280]'
-                  }`}
-                >
-                  {domainMatchesHotel
-                    ? '· Synchronisé partout'
-                    : domainBoundHotelId
-                    ? '· Lié à un autre espace'
-                    : '· Non encore lié'}
-                </span>
-              </p>
-              {cloudUserEmail && cloudIsBootstrapAdmin && cloudHotelId && !domainMatchesHotel && (
-                <button
-                  type="button"
-                  disabled={cloudSyncing}
-                  onClick={onBindCurrentDomain}
-                  className="h-8 px-3 rounded-lg bg-[#111827] text-white text-[11px] font-semibold hover:bg-[#1F2937] disabled:opacity-50"
-                >
-                  Définir comme espace global
-                </button>
-              )}
-            </div>
-            <p className="text-[11px] text-[#6B7280]">
-              Téléphone, ordinateur, <strong>hotelsk-topaz.vercel.app</strong> et <strong>AI Studio</strong> partagent exactement la même base temps réel dès que vous connectez Google sur l’appareil.
-            </p>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <input
-                type="text"
-                readOnly
-                value={domainUrl}
-                aria-label="Adresse principale de l’application"
-                className="flex-1 h-9 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-xs font-mono text-[#374151]"
-              />
-              <button
-                type="button"
-                onClick={handleCopyDomainUrl}
-                className="h-9 px-3.5 rounded-xl border border-[#E5E7EB] bg-white text-xs font-semibold text-[#111827] hover:bg-[#F6F7F9] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-              >
-                {copiedDomainLink ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-[#059669]" />
-                    <span>Copié</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>Copier le lien</span>
-                  </>
-                )}
-              </button>
-            </div>
-            <p className="text-[11px] text-[#6B7280]">
-              Sur un domaine externe comme <strong>{domainHostname}</strong>, vérifiez qu’il est bien ajouté dans Firebase Console → Authentication → Settings → Domaines autorisés.
-            </p>
-          </div>
-        )}
-
-        {cloudIsOwner && cloudMembers.length > 0 && (
-          <div className="pt-3 border-t border-[#F1F5F9] space-y-2.5">
-            <p className="text-xs font-semibold text-[#111827]">
-              Appareils / comptes Google associés ({cloudMembers.length})
-            </p>
-            <div className="divide-y divide-[#F1F5F9]">
-              {cloudMembers.map((m) => (
-                <div key={m.uid} className="py-2 flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-[#111827] truncate">{m.displayName}</p>
-                    <p className="text-[11px] text-[#6B7280] truncate">{m.email}</p>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {m.role === 'pending' ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => onApproveMember(m, 'reception')}
-                          className="h-8 px-2.5 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] text-[11px] font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE] inline-flex items-center gap-1"
-                        >
-                          <UserCheck className="w-3.5 h-3.5" />
-                          <span>Autoriser Réception</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onApproveMember(m, 'gerant')}
-                          className="h-8 px-2.5 rounded-lg bg-[#111827] text-white text-[11px] font-semibold hover:bg-[#1F2937]"
-                        >
-                          Gérant
-                        </button>
-                      </>
-                    ) : (
-                      <select
-                        value={m.role}
-                        onChange={(e) => onApproveMember(m, e.target.value as 'reception' | 'gerant')}
-                        aria-label={`Rôle de ${m.displayName}`}
-                        className="h-8 px-2 rounded-lg bg-[#F6F7F9] border border-[#E5E7EB] text-[11px] font-medium text-[#111827]"
-                      >
-                        <option value="reception">Réception</option>
-                        <option value="gerant">Gérant</option>
-                      </select>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => onRemoveMember(m.uid)}
-                      title="Retirer l'accès"
-                      aria-label={`Retirer ${m.displayName}`}
-                      className="w-8 h-8 rounded-lg flex items-center justify-center text-[#6B7280] hover:text-[#DC2626] hover:bg-[#FEF2F2]"
-                    >
-                      <UserX className="w-4 h-4" />
-                    </button>
-                  </div>
+      {/* Associated Google accounts (only shown if extra members exist) */}
+      {settingsTab === 'general' && cloudIsOwner && cloudMembers.length > 0 && (
+        <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-2.5">
+          <p className="text-xs font-semibold text-[#111827]">
+            Appareils / comptes Google associés ({cloudMembers.length})
+          </p>
+          <div className="divide-y divide-[#F1F5F9]">
+            {cloudMembers.map((m) => (
+              <div key={m.uid} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#111827] truncate">{m.displayName}</p>
+                  <p className="text-[11px] text-[#6B7280] truncate">{m.email}</p>
                 </div>
-              ))}
-            </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {m.role === 'pending' ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onApproveMember(m, 'reception')}
+                        className="h-8 px-2.5 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] text-[11px] font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE] inline-flex items-center gap-1"
+                      >
+                        <UserCheck className="w-3.5 h-3.5" />
+                        <span>Autoriser Réception</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onApproveMember(m, 'gerant')}
+                        className="h-8 px-2.5 rounded-lg bg-[#111827] text-white text-[11px] font-semibold hover:bg-[#1F2937]"
+                      >
+                        Gérant
+                      </button>
+                    </>
+                  ) : (
+                    <select
+                      value={m.role}
+                      onChange={(e) => onApproveMember(m, e.target.value as 'reception' | 'gerant')}
+                      aria-label={`Rôle de ${m.displayName}`}
+                      className="h-8 px-2 rounded-lg bg-[#F6F7F9] border border-[#E5E7EB] text-[11px] font-medium text-[#111827]"
+                    >
+                      <option value="reception">Réception</option>
+                      <option value="gerant">Gérant</option>
+                    </select>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onRemoveMember(m.uid)}
+                    title="Retirer l'accès"
+                    aria-label={`Retirer ${m.displayName}`}
+                    className="w-8 h-8 rounded-lg flex items-center justify-center text-[#6B7280] hover:text-[#DC2626] hover:bg-[#FEF2F2]"
+                  >
+                    <UserX className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
           </div>
-        )}
-      </section>
+        </section>
       )}
 
       {/* Rooms management (compact single-row list — edit rates & photo via Modifier modal) */}
@@ -1886,6 +1726,16 @@ export function SimpleSettingsView({
           Sauvegarde locale & remise à zéro
         </h2>
         <div className="flex flex-wrap items-center gap-2.5">
+          {onExportPdf && (
+            <button
+              type="button"
+              onClick={onExportPdf}
+              className="h-9 px-3.5 rounded-xl bg-[#111827] text-white hover:bg-[#1F2937] text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>Exporter bilan PDF</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onExportBackup}

@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { Bell, Check, Send } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { formatDateTime } from '../../lib/format';
 import { NotificationChannel } from '../../types';
 import { SectionHeader } from '../ui/Shared';
 

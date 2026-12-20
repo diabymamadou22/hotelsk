@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   CalendarClock,
   Check,
-  Copy,
   ExternalLink,
   Link2,
   MessageCircle,
@@ -28,7 +27,6 @@ import {
   SimpleReservation,
   SimpleRoom,
   SimpleSettings,
-  buildClientBookingText,
   buildTelHref,
   buildWhatsAppHref,
   calculateRoomPrice,
@@ -90,7 +88,6 @@ export function SimpleReservationsView({
   const [customAmount, setCustomAmount] = useState('');
   const [depositAmount, setDepositAmount] = useState('');
   const [notes, setNotes] = useState('');
-  const [copiedContact, setCopiedContact] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
   // Clients directory state
@@ -210,18 +207,6 @@ export function SimpleReservationsView({
       onNotify(`Réservation enregistrée pour ${payload.guestName}.`);
     }
     setModalOpen(false);
-  };
-
-  const handleCopyBookingText = async () => {
-    const text = buildClientBookingText(settings, rooms);
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedContact(true);
-      onNotify('Infos de réservation copiées ! Envoyez-les à vos clients.');
-      setTimeout(() => setCopiedContact(false), 2500);
-    } catch {
-      onNotify('Copie impossible sur ce navigateur.', 'err');
-    }
   };
 
   const handleCopyPublicLink = async () => {

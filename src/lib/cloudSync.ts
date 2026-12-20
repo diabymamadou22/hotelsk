@@ -18,7 +18,6 @@ import { OperationType, auth, db, googleProvider, handleFirestoreError } from '.
 import { BRAND_IMAGES } from './seedData';
 import {
   ActiveStay,
-  AuditLogItem,
   CashShift,
   ClientProfile,
   ExpenseItem,
