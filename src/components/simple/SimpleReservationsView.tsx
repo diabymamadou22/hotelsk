@@ -261,35 +261,28 @@ export function SimpleReservationsView({
   };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <h1 className="font-display text-3xl font-semibold text-[#111827] tracking-tight">
-            {subTab === 'reservations' ? 'Réservations' : 'Clients & Habitués'}
-          </h1>
-          <p className="text-sm text-[#6B7280] mt-0.5">
-            {subTab === 'reservations'
-              ? 'Détection de conflits, acomptes et préparation avant l’arrivée.'
-              : 'Vos clients enregistrés, VIP, notes et alertes à l’arrivée.'}
-          </p>
-        </div>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="font-display text-xl sm:text-2xl font-semibold text-[#111827] tracking-tight">
+          {subTab === 'reservations' ? 'Réservations' : 'Clients'}
+        </h1>
         {subTab === 'reservations' ? (
           <button
             type="button"
             onClick={openNewModal}
-            className="h-10 px-4 rounded-xl bg-[#111827] text-white text-xs sm:text-sm font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5 whitespace-nowrap self-start sm:self-auto"
+            className="h-9 px-3 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5 whitespace-nowrap"
           >
-            <Plus className="w-4 h-4" />
-            <span>Nouvelle réservation</span>
+            <Plus className="w-3.5 h-3.5" />
+            <span>Nouvelle</span>
           </button>
         ) : (
           <button
             type="button"
             onClick={() => openClientEditor(null)}
-            className="h-10 px-4 rounded-xl bg-[#111827] text-white text-xs sm:text-sm font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5 whitespace-nowrap self-start sm:self-auto"
+            className="h-9 px-3 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5 whitespace-nowrap"
           >
-            <Plus className="w-4 h-4" />
-            <span>Ajouter un client</span>
+            <Plus className="w-3.5 h-3.5" />
+            <span>Ajouter</span>
           </button>
         )}
       </div>
@@ -321,23 +314,14 @@ export function SimpleReservationsView({
       {subTab === 'reservations' ? (
         <>
           {/* Public client booking page banner */}
-          <div className="bg-white border border-[#E5E7EB] rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-sm font-semibold text-[#111827]">
-                Page publique de réservation client
-                {settings.cloudHotelId ? (
-                  <span className="ml-2 text-[11px] font-semibold text-[#059669]">
-                    · En ligne
-                  </span>
-                ) : null}
-              </p>
-              <p className="text-xs text-[#6B7280] mt-0.5">
-                {settings.cloudHotelId
-                  ? 'Vos vraies chambres et tarifs sont en ligne : les demandes arrivent ici automatiquement.'
-                  : 'Connectez la synchronisation Google dans Réglages pour que ce lien fonctionne sur tous les téléphones.'}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="bg-white border border-[#E5E7EB] rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2">
+            <p className="text-xs sm:text-sm font-semibold text-[#111827]">
+              Réservation en ligne
+              {settings.cloudHotelId && (
+                <span className="ml-1.5 text-[11px] font-semibold text-[#059669]">· En ligne</span>
+              )}
+            </p>
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setQrOpen(true)}

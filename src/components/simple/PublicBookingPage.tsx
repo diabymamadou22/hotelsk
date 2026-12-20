@@ -242,15 +242,11 @@ export function PublicBookingPage({
       </header>
 
       <main className="flex-1 min-h-0 overflow-y-auto app-scroll px-safe pb-safe w-full">
-        <div className="max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-8">
-        <section className="space-y-2 max-w-2xl">
-          <h1 className="font-display text-3xl sm:text-4xl font-bold text-[#111827] tracking-tight">
-            Choisissez votre chambre
+        <div className="max-w-5xl w-full mx-auto px-3 sm:px-5 py-3.5 sm:py-5 space-y-4">
+        <section className="space-y-1">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#111827] tracking-tight">
+            Réserver une chambre
           </h1>
-          <p className="text-sm sm:text-base text-[#4B5563] leading-relaxed">
-            Sélectionnez une chambre, indiquez votre heure d’arrivée et votre durée, puis envoyez
-            votre demande pour qu’elle soit préparée avant votre arrivée.
-          </p>
           {(liveMeta.hotelAddress || liveMeta.hotelPhone) && (
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-1 text-xs text-[#6B7280]">
               {liveMeta.hotelAddress && (

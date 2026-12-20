@@ -343,18 +343,13 @@ export function SimpleHistoryView({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <h1 className="font-display text-3xl font-semibold text-[#111827] tracking-tight">
-            Historique & Caisse
-          </h1>
-          <p className="text-sm text-[#6B7280] mt-0.5 tabular-nums">
-            {history.length} passage{history.length > 1 ? 's' : ''} enregistré{history.length > 1 ? 's' : ''} · {expenses.length} dépense{expenses.length > 1 ? 's' : ''}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="font-display text-xl sm:text-2xl font-semibold text-[#111827] tracking-tight">
+          Historique & Caisse
+        </h1>
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={handleCopySummary}

@@ -228,21 +228,21 @@ export function GuestStayPage() {
   };
 
   return (
-    <div className="min-h-[100dvh] bg-[#F6F7F9] text-[#111827] py-6 px-4 pt-safe pb-safe px-safe flex flex-col items-center">
-      <div className="w-full max-w-md space-y-4">
+    <div className="min-h-[100dvh] bg-[#F6F7F9] text-[#111827] py-3 px-2.5 pt-safe pb-safe px-safe flex flex-col items-center">
+      <div className="w-full max-w-md space-y-2.5">
         {/* Header */}
-        <div className="text-center space-y-0.5">
-          <p className="font-display text-2xl font-bold tracking-tight text-[#111827]">
+        <div className="text-center">
+          <p className="font-display text-xl font-bold tracking-tight text-[#111827]">
             {pass.hotelName}
           </p>
           <p className="text-xs text-[#6B7280]">
-            Suivi en direct · Chambre {pass.roomNumber} ({pass.roomName})
+            Ch. {pass.roomNumber} · {pass.roomName}
           </p>
         </div>
 
         {/* Live countdown card */}
         <section
-          className={`bg-white rounded-3xl border-2 p-6 text-center space-y-4 shadow-sm ${
+          className={`bg-white rounded-2xl border-2 p-4 text-center space-y-2.5 shadow-xs ${
             isOverdue
               ? 'border-[#DC2626]'
               : isEndingSoon

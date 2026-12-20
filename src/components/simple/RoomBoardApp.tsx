@@ -2094,19 +2094,19 @@ export function RoomBoardApp() {
     <div className="h-[100dvh] w-full bg-[#F6F7F9] text-[#111827] flex flex-col overflow-hidden print:h-auto print:overflow-visible">
       {/* Strict 3-zone Top Bar Contract — permanently pinned above scroll viewport */}
       <header className="shrink-0 z-30 pt-safe px-safe bg-white/95 backdrop-blur-md border-b border-[#E5E7EB] no-print">
-        <div className="max-w-[1360px] h-14 sm:h-16 mx-auto px-3.5 sm:px-6 flex items-center justify-between gap-2.5 sm:gap-8">
+        <div className="max-w-[1440px] h-12 sm:h-14 mx-auto px-2.5 sm:px-4 flex items-center justify-between gap-2 sm:gap-6">
           {/* Zone 1: Brand wordmark only */}
           <button
             type="button"
             onClick={() => setTab('rooms')}
-            className="font-display text-lg sm:text-2xl font-bold tracking-tight text-[#111827] whitespace-nowrap truncate min-w-0 text-left"
+            className="font-display text-base sm:text-xl font-bold tracking-tight text-[#111827] whitespace-nowrap truncate min-w-0 text-left"
           >
             {state.settings.hotelName}
           </button>
 
           {/* Zone 2: 4 concise single-line text nav links */}
           <nav
-            className="hidden sm:flex items-center gap-5 md:gap-6 text-sm font-medium shrink-0"
+            className="hidden sm:flex items-center gap-4 md:gap-5 text-sm font-medium shrink-0"
             aria-label="Navigation principale"
           >
             {([
@@ -2133,7 +2133,7 @@ export function RoomBoardApp() {
                 >
                   {item.label}
                   {active && (
-                    <span className="absolute left-0 right-0 -bottom-[21px] h-0.5 bg-[#111827] rounded-full" />
+                    <span className="absolute left-0 right-0 -bottom-[17px] h-0.5 bg-[#111827] rounded-full" />
                   )}
                 </button>
               );
@@ -2159,45 +2159,44 @@ export function RoomBoardApp() {
 
       {/* Main Independently Scrollable App Viewport */}
       <main className="flex-1 min-h-0 overflow-y-auto app-scroll px-safe w-full print:overflow-visible print:h-auto">
-        <div className="max-w-[1360px] w-full mx-auto px-3.5 sm:px-6 py-4 sm:py-6 pb-6 sm:pb-10">
+        <div className="max-w-[1440px] w-full mx-auto px-2.5 sm:px-4 py-2.5 sm:py-3.5 pb-4 sm:pb-6">
           <OfflineBadge />
           <InstallAppMobileBar />
 
         {/* Global pending guest QR extension approval banner (visible on all tabs) */}
         {pendingExtRequests.length > 0 && (
-          <div className="mb-4 space-y-2 no-print">
+          <div className="mb-2 space-y-1.5 no-print">
             {pendingExtRequests.map((req) => (
               <div
                 key={req.id}
-                className="bg-[#FFFBEB] border-2 border-[#F59E0B] rounded-xl px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 shadow-xs"
+                className="bg-[#FFFBEB] border border-[#F59E0B] rounded-lg px-3 py-2 flex flex-col lg:flex-row lg:items-center justify-between gap-2"
               >
-                <div className="flex items-center gap-2.5 text-[#92400E] min-w-0">
-                  <Clock className="w-4 h-4 shrink-0 text-[#D97706]" />
-                  <p className="text-xs sm:text-sm font-semibold">
-                    Demande client (QR) — Ch. {req.roomNumber} :{' '}
-                    <span className="font-mono">{req.durationLabel}</span> (+
-                    {formatFCFA(req.extraAmount)}) · En attente de validation
+                <div className="flex items-center gap-2 text-[#92400E] min-w-0">
+                  <Clock className="w-3.5 h-3.5 shrink-0 text-[#D97706]" />
+                  <p className="text-xs font-semibold truncate">
+                    QR Ch. {req.roomNumber} · <span className="font-mono">{req.durationLabel}</span> (+
+                    {formatFCFA(req.extraAmount)})
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     onClick={() => handleApproveExtension(req, true)}
-                    className="h-8 px-3 rounded-lg bg-[#059669] text-white text-xs font-semibold hover:bg-[#047857] whitespace-nowrap"
+                    className="h-7 px-2.5 rounded-md bg-[#059669] text-white text-[11px] font-semibold hover:bg-[#047857] whitespace-nowrap"
                   >
-                    Accepter & Encaisser
+                    Valider & Encaisser
                   </button>
                   <button
                     type="button"
                     onClick={() => handleApproveExtension(req, false)}
-                    className="h-8 px-3 rounded-lg bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] whitespace-nowrap"
+                    className="h-7 px-2.5 rounded-md bg-[#111827] text-white text-[11px] font-semibold hover:bg-[#1F2937] whitespace-nowrap"
                   >
-                    Accepter (à régler)
+                    Valider (à régler)
                   </button>
                   <button
                     type="button"
                     onClick={() => handleRejectExtension(req)}
-                    className="h-8 px-3 rounded-lg border border-[#FCA5A5] bg-white text-xs font-semibold text-[#DC2626] hover:bg-[#FEF2F2] whitespace-nowrap"
+                    className="h-7 px-2.5 rounded-md border border-[#FCA5A5] bg-white text-[11px] font-semibold text-[#DC2626] hover:bg-[#FEF2F2] whitespace-nowrap"
                   >
                     Refuser
                   </button>
@@ -2208,7 +2207,7 @@ export function RoomBoardApp() {
                       if (target) setStayToEdit(target);
                       setTab('rooms');
                     }}
-                    className="h-8 px-2.5 rounded-lg border border-[#F59E0B] bg-white text-xs font-semibold text-[#92400E] hover:bg-[#FEF3C7] whitespace-nowrap"
+                    className="h-7 px-2 rounded-md border border-[#F59E0B] bg-white text-[11px] font-semibold text-[#92400E] hover:bg-[#FEF3C7] whitespace-nowrap"
                   >
                     Voir
                   </button>
@@ -2220,7 +2219,7 @@ export function RoomBoardApp() {
 
         {/* Global pre-expiry client reminder banner with 1-tap pre-filled WhatsApp message */}
         {preAlertStays.length > 0 && (
-          <div className="mb-4 space-y-2 no-print">
+          <div className="mb-2 space-y-1.5 no-print">
             {preAlertStays.map((stay) => {
               const room = state.rooms.find((r) => r.id === stay.roomId);
               const minsLeft = Math.max(
@@ -2249,43 +2248,41 @@ export function RoomBoardApp() {
               return (
                 <div
                   key={`pre-${stay.id}`}
-                  className="bg-[#FFF7ED] border border-[#FDBA74] rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-xs"
+                  className="bg-[#FFF7ED] border border-[#FDBA74] rounded-lg px-3 py-1.5 flex items-center justify-between gap-2"
                 >
-                  <div className="flex items-center gap-2.5 text-[#9A3412] min-w-0">
-                    <BellRing className="w-4 h-4 shrink-0 text-[#EA580C]" />
-                    <p className="text-xs sm:text-sm font-semibold">
-                      Bientôt fini — Ch. {stay.roomNumber} :{' '}
-                      <span className="font-mono">{minsLeft} min</span> restantes (fin{' '}
-                      {formatTimeShort(stay.endsAt)})
+                  <div className="flex items-center gap-2 text-[#9A3412] min-w-0">
+                    <BellRing className="w-3.5 h-3.5 shrink-0 text-[#EA580C]" />
+                    <p className="text-xs font-semibold truncate">
+                      Ch. {stay.roomNumber} · <span className="font-mono">{minsLeft} min</span> ({formatTimeShort(stay.endsAt)})
                     </p>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-1 shrink-0">
                     {hasPhone && stay.guestPhone && (
                       <a
                         href={buildWhatsAppHref(stay.guestPhone, reminderMsg)}
                         target="_blank"
                         rel="noopener noreferrer"
                         onClick={() => handleDismissPreAlert(stay.id)}
-                        className="h-8 px-3 rounded-lg bg-[#16A34A] text-white text-xs font-semibold hover:bg-[#15803D] inline-flex items-center gap-1.5 whitespace-nowrap"
+                        className="h-7 px-2.5 rounded-md bg-[#16A34A] text-white text-[11px] font-semibold hover:bg-[#15803D] inline-flex items-center gap-1 whitespace-nowrap"
                       >
-                        <MessageCircle className="w-3.5 h-3.5" />
-                        <span>Rappel WhatsApp</span>
+                        <MessageCircle className="w-3 h-3" />
+                        <span>WhatsApp</span>
                       </a>
                     )}
                     <button
                       type="button"
                       onClick={() => handleExtendStay(stay, 60)}
-                      className="h-8 px-2.5 rounded-lg border border-[#FDBA74] bg-white text-xs font-semibold text-[#9A3412] hover:bg-[#FFEDD5] whitespace-nowrap"
+                      className="h-7 px-2 rounded-md border border-[#FDBA74] bg-white text-[11px] font-semibold text-[#9A3412] hover:bg-[#FFEDD5] whitespace-nowrap"
                     >
                       +1 h
                     </button>
                     <button
                       type="button"
                       onClick={() => handleDismissPreAlert(stay.id)}
-                      aria-label="Masquer le rappel"
-                      className="w-8 h-8 rounded-lg flex items-center justify-center text-[#9A3412] hover:bg-[#FFEDD5]"
+                      aria-label="Masquer"
+                      className="w-7 h-7 rounded-md flex items-center justify-center text-[#9A3412] hover:bg-[#FFEDD5]"
                     >
-                      <X className="w-4 h-4" />
+                      <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
@@ -2296,29 +2293,26 @@ export function RoomBoardApp() {
 
         {/* Persistent global reminder bar whenever an alarm is active so user can stop it from any tab */}
         {unacknowledgedOverdue.length > 0 && (
-          <div className="mb-4 bg-[#DC2626] text-white rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-sm no-print">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <BellRing className="w-4 h-4 shrink-0" />
-              <p className="text-xs sm:text-sm font-semibold truncate">
-                Rappel — Temps écoulé :{' '}
-                {unacknowledgedOverdue.map((s) => `Ch. ${s.roomNumber}`).join(', ')}
+          <div className="mb-2 bg-[#DC2626] text-white rounded-lg px-3 py-1.5 flex items-center justify-between gap-2 shadow-xs no-print">
+            <div className="flex items-center gap-2 min-w-0">
+              <BellRing className="w-3.5 h-3.5 shrink-0" />
+              <p className="text-xs font-semibold truncate">
+                Écoulé : {unacknowledgedOverdue.map((s) => `Ch. ${s.roomNumber}`).join(', ')}
               </p>
             </div>
-            <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
-              <button
-                type="button"
-                onClick={handleStopAllAlarms}
-                className="h-8 px-3 rounded-lg bg-white text-[#DC2626] text-xs font-bold hover:bg-[#FEF2F2] inline-flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <BellOff className="w-3.5 h-3.5" />
-                <span>Arrêter l’alarme</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={handleStopAllAlarms}
+              className="h-7 px-2.5 rounded-md bg-white text-[#DC2626] text-[11px] font-bold hover:bg-[#FEF2F2] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+            >
+              <BellOff className="w-3 h-3" />
+              <span>Stop alarme</span>
+            </button>
           </div>
         )}
 
         {tab === 'rooms' && (
-          <div className="space-y-4">
+          <div className="space-y-2.5">
             {/* Shared multi-device link connection / approval banner */}
             {!publicView && cloudHotelIdParam && !cloudLiveActive && (
               <div className="bg-[#EFF6FF] border border-[#BFDBFE] rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -2430,16 +2424,11 @@ export function RoomBoardApp() {
             )}
 
             {/* Compact heading + quick sound toggle + clock */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#111827] tracking-tight leading-none">
-                  Chambres
-                </h1>
-                <p className="text-xs text-[#6B7280] mt-1 tabular-nums">
-                  {state.rooms.length} chambres · démarrage rapide 1 h, 2 h ou 3 h
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h1 className="font-display text-xl sm:text-2xl font-semibold text-[#111827] tracking-tight leading-none">
+                Chambres
+              </h1>
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -2542,58 +2531,58 @@ export function RoomBoardApp() {
             </div>
 
             {/* Compact unboxed KPI strip incl. simple daily summary */}
-            <div className="grid grid-cols-3 md:grid-cols-4 xl:grid-cols-7 bg-white border border-[#E5E7EB] rounded-2xl divide-x divide-y xl:divide-y-0 divide-[#E5E7EB] overflow-hidden">
-              <div className="px-3.5 py-2.5">
-                <p className="text-[11px] font-medium text-[#6B7280]">Libres</p>
-                <p className="font-display text-xl sm:text-2xl font-bold text-[#059669] tabular-nums">
+            <div className="grid grid-cols-3 md:grid-cols-4 xl:grid-cols-7 bg-white border border-[#E5E7EB] rounded-xl divide-x divide-y xl:divide-y-0 divide-[#E5E7EB] overflow-hidden">
+              <div className="px-2.5 py-1.5">
+                <p className="text-[10px] font-medium text-[#6B7280]">Libres</p>
+                <p className="font-display text-lg sm:text-xl font-bold text-[#059669] tabular-nums leading-tight">
                   {stats.free}
                 </p>
               </div>
-              <div className="px-3.5 py-2.5">
-                <p className="text-[11px] font-medium text-[#6B7280]">Occupées</p>
-                <p className="font-display text-xl sm:text-2xl font-bold text-[#2563EB] tabular-nums">
+              <div className="px-2.5 py-1.5">
+                <p className="text-[10px] font-medium text-[#6B7280]">Occupées</p>
+                <p className="font-display text-lg sm:text-xl font-bold text-[#2563EB] tabular-nums leading-tight">
                   {stats.occupied}
                 </p>
               </div>
-              <div className="px-3.5 py-2.5">
-                <p className="text-[11px] font-medium text-[#6B7280]">Écoulé</p>
+              <div className="px-2.5 py-1.5">
+                <p className="text-[10px] font-medium text-[#6B7280]">Écoulé</p>
                 <p
-                  className={`font-display text-xl sm:text-2xl font-bold tabular-nums ${
+                  className={`font-display text-lg sm:text-xl font-bold tabular-nums leading-tight ${
                     stats.overdue > 0 ? 'text-[#DC2626]' : 'text-[#111827]'
                   }`}
                 >
                   {stats.overdue}
                 </p>
               </div>
-              <div className="px-3.5 py-2.5">
-                <p className="text-[11px] font-medium text-[#6B7280]">Ménage</p>
-                <p className="font-display text-xl sm:text-2xl font-bold text-[#D97706] tabular-nums">
+              <div className="px-2.5 py-1.5">
+                <p className="text-[10px] font-medium text-[#6B7280]">Ménage</p>
+                <p className="font-display text-lg sm:text-xl font-bold text-[#D97706] tabular-nums leading-tight">
                   {stats.cleaning}
                 </p>
               </div>
-              <div className="px-3.5 py-2.5">
-                <p className="text-[11px] font-medium text-[#6B7280] whitespace-nowrap">Hors service</p>
-                <p className="font-display text-xl sm:text-2xl font-bold text-[#64748B] tabular-nums">
+              <div className="px-2.5 py-1.5">
+                <p className="text-[10px] font-medium text-[#6B7280] whitespace-nowrap">HS</p>
+                <p className="font-display text-lg sm:text-xl font-bold text-[#64748B] tabular-nums leading-tight">
                   {stats.maintenance}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setTab('history')}
-                className="px-3.5 py-2.5 text-left hover:bg-[#F9FAFB] transition-colors"
+                className="px-2.5 py-1.5 text-left hover:bg-[#F9FAFB] transition-colors"
               >
-                <p className="text-[11px] font-medium text-[#6B7280] whitespace-nowrap">Passages jour</p>
-                <p className="font-display text-xl sm:text-2xl font-bold text-[#111827] tabular-nums">
+                <p className="text-[10px] font-medium text-[#6B7280] whitespace-nowrap">Passages</p>
+                <p className="font-display text-lg sm:text-xl font-bold text-[#111827] tabular-nums leading-tight">
                   {stats.todayCount}
                 </p>
               </button>
               <button
                 type="button"
                 onClick={() => setTab('history')}
-                className="px-3.5 py-2.5 text-left hover:bg-[#F9FAFB] transition-colors col-span-3 md:col-span-2 xl:col-span-1"
+                className="px-2.5 py-1.5 text-left hover:bg-[#F9FAFB] transition-colors col-span-3 md:col-span-2 xl:col-span-1"
               >
-                <p className="text-[11px] font-medium text-[#6B7280] whitespace-nowrap">Total jour</p>
-                <p className="font-display text-base sm:text-lg font-bold text-[#111827] tabular-nums leading-7 truncate">
+                <p className="text-[10px] font-medium text-[#6B7280] whitespace-nowrap">Recettes jour</p>
+                <p className="font-display text-sm sm:text-base font-bold text-[#111827] tabular-nums leading-tight truncate">
                   {formatFCFA(stats.todayRevenue)}
                 </p>
               </button>
@@ -2692,7 +2681,7 @@ export function RoomBoardApp() {
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
                 {filteredRooms.map((room) => {
                   const stay = stayByRoomId.get(room.id);
                   const nextRes = nextReservationByRoomId.get(room.id);
@@ -2746,7 +2735,7 @@ export function RoomBoardApp() {
                       className={`bg-white border rounded-2xl overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all flex flex-col ${cardBorder}`}
                     >
                       {/* Compact photo frame */}
-                      <div className="relative h-28 bg-[#EFF1F5] overflow-hidden">
+                      <div className="relative h-20 sm:h-24 bg-[#EFF1F5] overflow-hidden">
                         <img
                           src={resolveUrl(room.imageUrl) || BRAND_IMAGES.chambreAmbre}
                           alt={room.name}
@@ -2754,29 +2743,29 @@ export function RoomBoardApp() {
                           className="w-full h-full object-cover"
                         />
                         {isOverdue && (
-                          <div className="absolute inset-x-0 top-0 bg-[#DC2626] text-white px-2.5 py-1 text-[11px] font-semibold flex items-center justify-center gap-1.5">
+                          <div className="absolute inset-x-0 top-0 bg-[#DC2626] text-white px-2 py-0.5 text-[10px] font-semibold flex items-center justify-center gap-1">
                             <BellRing className="w-3 h-3" />
-                            <span>{isSnoozed ? 'Rappel en pause' : 'Temps écoulé'}</span>
+                            <span>{isSnoozed ? 'En pause' : 'Temps écoulé'}</span>
                           </div>
                         )}
                         {isManager && (
                           <button
                             type="button"
                             onClick={() => openEditRoom(room)}
-                            title={`Modifier ou supprimer Chambre ${room.number}`}
+                            title={`Modifier Chambre ${room.number}`}
                             aria-label={`Modifier Chambre ${room.number}`}
-                            className={`absolute right-2 ${isOverdue ? 'top-8' : 'top-2'} w-8 h-8 rounded-lg bg-white/95 hover:bg-white border border-[#E5E7EB]/80 text-[#111827] shadow-xs flex items-center justify-center transition-colors`}
+                            className={`absolute right-1.5 ${isOverdue ? 'top-6' : 'top-1.5'} w-7 h-7 rounded-md bg-white/95 hover:bg-white border border-[#E5E7EB]/80 text-[#111827] shadow-xs flex items-center justify-center transition-colors`}
                           >
-                            <Pencil className="w-3.5 h-3.5" />
+                            <Pencil className="w-3 h-3" />
                           </button>
                         )}
                       </div>
 
-                      <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
+                      <div className="p-2.5 flex-1 flex flex-col justify-between gap-2">
                         {/* Title + quiet status */}
-                        <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start justify-between gap-1.5">
                           <div className="min-w-0 flex-1">
-                            <h2 className="font-display text-lg font-bold text-[#111827] leading-tight truncate">
+                            <h2 className="font-display text-base font-bold text-[#111827] leading-tight truncate">
                               {room.number} · {room.name}
                             </h2>
                             {quickPriceMode ? (
@@ -3287,7 +3276,7 @@ export function RoomBoardApp() {
         className="shrink-0 z-30 sm:hidden bg-white/95 backdrop-blur-md border-t border-[#E5E7EB] pb-safe px-safe no-print"
         aria-label="Navigation mobile"
       >
-        <div className="grid grid-cols-4 h-[60px]">
+        <div className="grid grid-cols-4 h-[52px]">
           {([
             { id: 'rooms', label: 'Chambres', icon: Clock },
             { id: 'reservations', label: 'Résa', icon: CalendarClock },

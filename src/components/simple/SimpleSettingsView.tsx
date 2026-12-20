@@ -245,21 +245,16 @@ export function SimpleSettingsView({
   }
 
   return (
-    <div className="space-y-8 max-w-4xl">
-      <div>
-        <h1 className="font-display text-3xl sm:text-4xl font-semibold text-[#111827] tracking-tight">
-          Réglages
-        </h1>
-        <p className="text-sm text-[#6B7280] mt-1">
-          Chambres, synchronisation en ligne, équipe, reçus, alarmes et sauvegardes.
-        </p>
-      </div>
+    <div className="space-y-3 max-w-4xl">
+      <h1 className="font-display text-xl sm:text-2xl font-semibold text-[#111827] tracking-tight">
+        Réglages
+      </h1>
 
       {/* Install as real mobile / desktop app */}
       <InstallAppSettingsCard />
 
       {/* Real-time Cloud Sync */}
-      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-4">
+      <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-2.5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="font-display text-xl font-semibold text-[#111827] inline-flex items-center gap-2">
@@ -272,8 +267,8 @@ export function SimpleSettingsView({
             </h2>
             <p className="text-xs text-[#6B7280] mt-0.5">
               {cloudUserEmail
-                ? `${cloudLiveActive ? 'Synchro automatique active' : 'Connecté'} : ${cloudUserEmail}${settings.cloudLastSyncAt ? ` · Dernière mise à jour ${formatDateTime(settings.cloudLastSyncAt)}` : ''}`
-                : 'Connectez votre compte Google sur chaque appareil utilisant le même lien pour partager exactement les mêmes chambres, chronos, réservations et recettes en direct.'}
+                ? `${cloudLiveActive ? 'Auto' : 'Connecté'} : ${cloudUserEmail}${settings.cloudLastSyncAt ? ` · ${formatDateTime(settings.cloudLastSyncAt)}` : ''}`
+                : 'Connectez Google sur chaque appareil pour synchroniser en direct.'}
             </p>
           </div>
           {cloudUserEmail ? (
@@ -410,7 +405,7 @@ export function SimpleSettingsView({
       </section>
 
       {/* Rooms management */}
-      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-4">
+      <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-2.5">
         <div className="flex items-center justify-between gap-4">
           <div>
             <h2 className="font-display text-xl font-semibold text-[#111827]">
@@ -550,7 +545,7 @@ export function SimpleSettingsView({
       </section>
 
       {/* Quick preferences */}
-      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-4">
+      <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-2.5">
         <h2 className="font-display text-xl font-semibold text-[#111827]">
           Préférences rapides au comptoir
         </h2>
@@ -613,7 +608,7 @@ export function SimpleSettingsView({
       </section>
 
       {/* Dynamic pricing & loyalty rules */}
-      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-4">
+      <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-2.5">
         <div>
           <h2 className="font-display text-xl font-semibold text-[#111827]">
             Tarifs automatiques & fidélité
@@ -801,7 +796,7 @@ export function SimpleSettingsView({
       </section>
 
       {/* Housekeeping staff & timer defaults */}
-      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-4">
+      <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-2.5">
         <div>
           <h2 className="font-display text-xl font-semibold text-[#111827]">
             Ménage & équipe d’entretien
@@ -854,7 +849,7 @@ export function SimpleSettingsView({
       </section>
 
       {/* Electronic normalized invoicing (FNE) */}
-      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-4">
+      <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-2.5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="font-display text-xl font-semibold text-[#111827] inline-flex items-center gap-2">
@@ -1065,7 +1060,7 @@ export function SimpleSettingsView({
       </section>
 
       {/* Multi-staff team & PINs */}
-      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-4">
+      <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-2.5">
         <div>
           <h2 className="font-display text-xl font-semibold text-[#111827] inline-flex items-center gap-2">
             <Users className="w-5 h-5 text-[#2563EB]" />
@@ -1143,7 +1138,7 @@ export function SimpleSettingsView({
       </section>
 
       {/* Alert & sound settings */}
-      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-5">
+      <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#F1F5F9]">
           <div>
             <h2 className="font-display text-xl font-semibold text-[#111827]">
@@ -1317,8 +1312,8 @@ export function SimpleSettingsView({
       </section>
 
       {/* Establishment & default PIN */}
-      <section className="grid md:grid-cols-2 gap-6">
-        <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 space-y-4">
+      <section className="grid md:grid-cols-2 gap-3">
+        <div className="bg-white border border-[#E5E7EB] rounded-xl p-3.5 space-y-2.5">
           <h2 className="font-display text-xl font-semibold text-[#111827]">Établissement</h2>
           <div>
             <label className="block text-xs font-medium text-[#374151] mb-1">Nom</label>
@@ -1377,7 +1372,7 @@ export function SimpleSettingsView({
           )}
         </div>
 
-        <form onSubmit={handlePinSubmit} className="bg-white border border-[#E5E7EB] rounded-2xl p-6 space-y-4">
+        <form onSubmit={handlePinSubmit} className="bg-white border border-[#E5E7EB] rounded-xl p-3.5 space-y-2.5">
           <h2 className="font-display text-xl font-semibold text-[#111827]">
             Modifier le PIN Gérant principal
           </h2>
@@ -1428,7 +1423,7 @@ export function SimpleSettingsView({
       </section>
 
       {/* Receipt 80mm customization */}
-      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-4">
+      <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-2.5">
         <h2 className="font-display text-xl font-semibold text-[#111827]">Reçu client (80mm)</h2>
         <div className="flex flex-wrap items-center gap-4 pt-1">
           <div className="w-20 h-14 rounded-xl border border-dashed border-[#CBD5E1] bg-[#F9FAFB] flex items-center justify-center overflow-hidden shrink-0">
@@ -1507,7 +1502,7 @@ export function SimpleSettingsView({
       </section>
 
       {/* Local backup & reset demo */}
-      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-4">
+      <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-2.5">
         <h2 className="font-display text-xl font-semibold text-[#111827]">
           Sauvegarde locale & remise à zéro
         </h2>

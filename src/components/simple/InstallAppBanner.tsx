@@ -17,12 +17,9 @@ function IOSInstallGuideModal({ open, onClose }: { open: boolean; onClose: () =>
       >
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h3 className="font-display text-xl font-bold text-[#111827]">
-              Installer sur iPhone / iPad
+            <h3 className="font-display text-lg font-bold text-[#111827]">
+              Installer sur iPhone
             </h3>
-            <p className="text-xs text-[#6B7280] mt-0.5">
-              Plein écran fixe, sans barre Safari, comme une vraie application.
-            </p>
           </div>
           <button
             type="button"
@@ -106,7 +103,7 @@ export function InstallAppMobileBar() {
 
   return (
     <>
-      <div className="mb-3 lg:hidden bg-[#EFF6FF] border border-[#BFDBFE] rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2.5 no-print">
+      <div className="mb-2 lg:hidden bg-[#EFF6FF] border border-[#BFDBFE] rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 no-print">
         <div className="flex items-center gap-2.5 min-w-0">
           <Smartphone className="w-4 h-4 text-[#2563EB] shrink-0" />
           <p className="text-xs font-medium text-[#1E3A8A] leading-tight truncate">
@@ -151,19 +148,12 @@ export function InstallAppSettingsCard() {
 
   return (
     <>
-      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="font-display text-xl font-semibold text-[#111827] inline-flex items-center gap-2">
-              <Smartphone className="w-5 h-5 text-[#2563EB] shrink-0" />
-              <span>Installer sur téléphone & ordinateur</span>
-            </h2>
-            <p className="text-xs text-[#6B7280] mt-0.5 leading-relaxed">
-              {isInstalled
-                ? 'Application installée en mode plein écran fixe sur cet appareil.'
-                : 'Ajoutez L’Écrin sur votre écran d’accueil pour une ouverture plein écran fixe sans barre de navigateur (iPhone, Android, PC/Mac).'}
-            </p>
-          </div>
+      <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display text-base font-semibold text-[#111827] inline-flex items-center gap-1.5">
+            <Smartphone className="w-4 h-4 text-[#2563EB] shrink-0" />
+            <span>Installer l’app</span>
+          </h2>
 
           {isInstalled ? (
             <span className="h-9 px-3.5 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-[#059669] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap">
@@ -206,9 +196,9 @@ export function OfflineBadge() {
   const isOnline = useOnlineStatus();
   if (isOnline) return null;
   return (
-    <div className="mb-3 bg-[#FFFBEB] border border-[#FCD34D] text-[#92400E] rounded-xl px-3.5 py-2 flex items-center gap-2 text-xs font-medium no-print">
-      <WifiOff className="w-4 h-4 shrink-0 text-[#D97706]" />
-      <span>Mode hors-ligne — Vos données locales restent actives et se synchroniseront dès le retour du réseau.</span>
+    <div className="mb-2 bg-[#FFFBEB] border border-[#FCD34D] text-[#92400E] rounded-lg px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] font-medium no-print">
+      <WifiOff className="w-3.5 h-3.5 shrink-0 text-[#D97706]" />
+      <span>Hors-ligne — synchro automatique au retour du réseau.</span>
     </div>
   );
 }

@@ -120,9 +120,9 @@ export function StayEditModal({
       aria-label={`Gérer Chambre ${stay.roomNumber}`}
     >
       <div className="w-full max-w-md bg-white border border-[#E5E7EB] rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[90dvh] overflow-y-auto app-scroll pb-safe-modal">
-        <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-[#E5E7EB]">
+        <div className="flex items-start justify-between gap-2 px-4 py-3 border-b border-[#E5E7EB]">
           <div className="min-w-0">
-            <h2 className="font-display text-xl font-semibold text-[#111827] truncate">
+            <h2 className="font-display text-lg font-semibold text-[#111827] truncate">
               Ch. {stay.roomNumber} · {stay.guestName}
             </h2>
             <p className="text-xs text-[#6B7280] mt-0.5 tabular-nums">

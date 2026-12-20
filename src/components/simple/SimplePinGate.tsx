@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Delete, Lock } from 'lucide-react';
 import { unlockAudio } from '../../lib/alarmSound';
 import { hashPin, verifyPinWithRole } from '../../lib/pinAuth';
@@ -25,8 +25,32 @@ export function SimplePinGate({
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
+  const attemptRef = useRef(0);
+  const unlockedRef = useRef(false);
+
+  const matchPin = useCallback(
+    async (candidate: string): Promise<ActiveStaffSession | null> => {
+      const activeStaff = staff.filter((m) => m.active);
+      if (activeStaff.length > 0) {
+        const candidateHash = await hashPin(candidate);
+        const member = activeStaff.find((m) => m.pinHash === candidateHash);
+        if (member) {
+          return { id: member.id, name: member.name, role: member.role };
+        }
+      }
+      const matchedRole = await verifyPinWithRole(candidate);
+      if (!matchedRole) return null;
+      return {
+        id: matchedRole === 'super_admin' ? 'default-gerant' : 'default-reception',
+        name: matchedRole === 'super_admin' ? 'Gérant' : 'Réception',
+        role: matchedRole === 'super_admin' ? 'gerant' : 'reception',
+      };
+    },
+    [staff]
+  );
 
   const pushDigit = useCallback((d: string) => {
+    if (unlockedRef.current) return;
     setError(null);
     setPin((prev) => (prev.length >= MAX_PIN ? prev : `${prev}${d}`));
   }, []);
@@ -42,40 +66,47 @@ export function SimplePinGate({
   }, []);
 
   const submitPin = useCallback(async () => {
-    if (pin.length < 4 || checking) {
-      if (pin.length < 4) setError('Saisissez au moins 4 chiffres.');
+    if (unlockedRef.current || pin.length < 4 || checking) {
+      if (pin.length < 4) setError('4 chiffres minimum.');
       return;
     }
     unlockAudio();
+    const attempt = ++attemptRef.current;
     setChecking(true);
     setError(null);
 
-    // 1. Check custom named staff PINs first
-    const activeStaff = staff.filter((m) => m.active);
-    if (activeStaff.length > 0) {
-      const candidateHash = await hashPin(pin);
-      const member = activeStaff.find((m) => m.pinHash === candidateHash);
-      if (member) {
-        setChecking(false);
-        onUnlock({ id: member.id, name: member.name, role: member.role });
-        return;
-      }
-    }
-
-    // 2. Fallback to built-in role PINs (00223 = Gérant, 11223 = Réception)
-    const matchedRole = await verifyPinWithRole(pin);
+    const session = await matchPin(pin);
+    if (attempt !== attemptRef.current) return;
     setChecking(false);
-    if (!matchedRole) {
+    if (!session) {
       setError('Code PIN incorrect.');
       setPin('');
       return;
     }
-    onUnlock({
-      id: matchedRole === 'super_admin' ? 'default-gerant' : 'default-reception',
-      name: matchedRole === 'super_admin' ? 'Gérant' : 'Réception',
-      role: matchedRole === 'super_admin' ? 'gerant' : 'reception',
+    unlockedRef.current = true;
+    onUnlock(session);
+  }, [pin, checking, matchPin, onUnlock]);
+
+  // Auto-unlock instantly as soon as a valid PIN (4 to 8 digits) is typed
+  useEffect(() => {
+    if (unlockedRef.current || pin.length < 4) return;
+    const attempt = ++attemptRef.current;
+    let cancelled = false;
+    matchPin(pin).then((session) => {
+      if (cancelled || attempt !== attemptRef.current || unlockedRef.current) return;
+      if (session) {
+        unlockedRef.current = true;
+        unlockAudio();
+        onUnlock(session);
+      } else if (pin.length >= MAX_PIN) {
+        setError('Code PIN incorrect.');
+        setPin('');
+      }
     });
-  }, [pin, checking, staff, onUnlock]);
+    return () => {
+      cancelled = true;
+    };
+  }, [pin, matchPin, onUnlock]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -108,36 +139,28 @@ export function SimplePinGate({
           className="w-full h-full object-cover"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-[#111827]/75 via-[#111827]/20 to-transparent" />
-        <div className="absolute inset-x-0 bottom-0 p-12 max-w-xl">
-          <h1 className="font-display text-5xl text-white font-semibold tracking-tight leading-[1.08] mb-3">
-            Vos chambres, à la minute près.
+        <div className="absolute inset-x-0 bottom-0 p-8 max-w-lg">
+          <h1 className="font-display text-4xl text-white font-semibold tracking-tight leading-tight">
+            {hotelName}
           </h1>
-          <p className="text-sm text-white/85 leading-relaxed">
-            Choisissez la durée du séjour, suivez le décompte en direct et recevez une alerte sonore et visuelle dès que l’heure est arrivée.
-          </p>
         </div>
       </div>
 
       {/* Right clean white keypad panel */}
-      <div className="lg:col-span-5 flex flex-col justify-between px-5 sm:px-10 lg:px-12 py-5 sm:py-10 lg:py-12 pt-safe pb-safe px-safe bg-white lg:border-l border-[#E5E7EB]">
+      <div className="lg:col-span-5 flex flex-col justify-between px-4 sm:px-8 py-4 sm:py-8 pt-safe pb-safe px-safe bg-white lg:border-l border-[#E5E7EB]">
         <div className="flex items-center justify-between">
-          <span className="font-display text-2xl font-bold tracking-tight text-[#111827] whitespace-nowrap truncate">
+          <span className="font-display text-xl font-bold tracking-tight text-[#111827] whitespace-nowrap truncate">
             {hotelName}
           </span>
         </div>
 
-        <div className="w-full max-w-xs mx-auto my-4 sm:my-8 space-y-5 sm:space-y-6">
-          <div>
-            <h2 className="font-display text-3xl font-semibold text-[#111827] tracking-tight">
-              Code d’accès
-            </h2>
-            <p className="text-sm text-[#6B7280] mt-1">
-              Saisissez votre code PIN personnel (Gérant ou Réception).
-            </p>
-          </div>
+        <div className="w-full max-w-xs mx-auto my-3 sm:my-6 space-y-4">
+          <h2 className="font-display text-2xl font-semibold text-[#111827] tracking-tight text-center">
+            Code PIN
+          </h2>
 
-          <div className="bg-[#F6F7F9] border border-[#E5E7EB] rounded-2xl py-5 px-4 flex flex-col items-center gap-2.5">
-            <div className="flex items-center gap-3 min-h-[20px]">
+          <div className="bg-[#F6F7F9] border border-[#E5E7EB] rounded-xl py-3.5 px-3 flex flex-col items-center gap-1.5">
+            <div className="flex items-center gap-3 min-h-[20px]" aria-label="Chiffres saisis">
               {Array.from({ length: Math.max(5, pin.length) }).map((_, idx) => (
                 <span
                   key={idx}
@@ -149,8 +172,8 @@ export function SimplePinGate({
                 />
               ))}
             </div>
-            <p className={`text-xs min-h-[16px] ${error ? 'text-[#DC2626] font-medium' : 'text-[#6B7280]'}`}>
-              {error || 'Gérant : 00223 · Réception : 11223'}
+            <p className="text-xs min-h-[16px] text-[#DC2626] font-medium">
+              {error || ''}
             </p>
           </div>
 
@@ -193,10 +216,10 @@ export function SimplePinGate({
             type="button"
             onClick={submitPin}
             disabled={checking || pin.length < 4}
-            className="w-full h-12 rounded-xl bg-[#111827] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#1F2937] disabled:opacity-40 disabled:pointer-events-none active:scale-[0.99] transition-all"
+            className="w-full h-11 rounded-xl bg-[#111827] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#1F2937] disabled:opacity-40 disabled:pointer-events-none active:scale-[0.99] transition-all"
           >
             <Lock className="w-4 h-4" />
-            <span>{checking ? 'Vérification…' : 'Déverrouiller'}</span>
+            <span>{checking ? 'Vérification…' : 'Valider'}</span>
           </button>
         </div>
 

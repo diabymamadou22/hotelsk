@@ -183,9 +183,9 @@ export function CheckInDialog({
       aria-modal="true"
     >
       <div className="w-full max-w-md bg-white border border-[#E5E7EB] rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[90dvh] overflow-y-auto app-scroll pb-safe-modal">
-        <div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-[#E5E7EB]">
+        <div className="flex items-start justify-between gap-3 px-4 py-3 border-b border-[#E5E7EB]">
           <div>
-            <h2 className="font-display text-xl font-semibold text-[#111827] tracking-tight">
+            <h2 className="font-display text-lg font-semibold text-[#111827] tracking-tight">
               Nouvelle entrée
             </h2>
             <p className="text-xs text-[#6B7280] mt-0.5">
