@@ -458,6 +458,19 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "hotelId", "passId", "stayId", "roomNumber", "roomName", "addMinutes", "durationLabel", "extraAmount", "createdAt"]
+    },
+    "DomainBinding": {
+      "title": "DomainBinding",
+      "description": "Liaison non-PII entre un nom de domaine (ex. hotelsk-topaz.vercel.app) et l'espace hôtelier temps réel partagé.",
+      "type": "object",
+      "properties": {
+        "domainKey": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostname": { "type": "string", "maxLength": 180 },
+        "hotelId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hotelName": { "type": "string", "maxLength": 80 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["domainKey", "hostname", "hotelId", "updatedAt"]
     }
   },
   "firestore": {
@@ -492,6 +505,7 @@
     "/publicHotels/{hotelId}/rooms/{roomId}": { "schema": "PublicHotelRoom", "description": "Catalogue public des chambres et tarifs horaires." },
     "/publicHotels/{hotelId}/requests/{requestId}": { "schema": "PublicBookingRequest", "description": "Demandes de réservation soumises par les clients." },
     "/publicHotels/{hotelId}/stayPasses/{passId}": { "schema": "PublicStayPass", "description": "Pass de suivi en direct du temps restant (accès par jeton QR unique)." },
-    "/publicHotels/{hotelId}/extensionRequests/{requestId}": { "schema": "PublicExtensionRequest", "description": "Ajouts de temps demandés par les clients via le QR code du reçu." }
+    "/publicHotels/{hotelId}/extensionRequests/{requestId}": { "schema": "PublicExtensionRequest", "description": "Ajouts de temps demandés par les clients via le QR code du reçu." },
+    "/domains/{domainKey}": { "schema": "DomainBinding", "description": "Liaison domaine -> espace hôtelier pour la synchro automatique sur un même domaine." }
   }
 }

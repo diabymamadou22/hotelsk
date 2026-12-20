@@ -170,9 +170,115 @@ function extractPublicRoomFields(hotelId: string, r: SimpleRoom) {
   };
 }
 
+export interface DomainBinding {
+  domainKey: string;
+  hostname: string;
+  hotelId: string;
+  hotelName?: string;
+}
+
+export function getCurrentDomainHostname(): string {
+  if (typeof window === 'undefined') return '';
+  return (window.location.hostname || '').trim().toLowerCase().replace(/^www\./, '');
+}
+
+export function getCurrentDomainKey(): string {
+  if (typeof window === 'undefined') return 'domain-default';
+  const envOverride = (import.meta as { env?: Record<string, string | undefined> }).env
+    ?.VITE_HOTEL_DOMAIN_KEY;
+  const raw = (envOverride || getCurrentDomainHostname() || 'localhost')
+    .trim()
+    .toLowerCase()
+    .replace(/^www\./, '');
+  const normalized = raw
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 100);
+  return `domain-${normalized || 'default'}`;
+}
+
+export function buildDomainUrl(): string {
+  if (typeof window === 'undefined') return '';
+  return `${window.location.origin}/`;
+}
+
 export function buildHotelShareUrl(hotelId: string): string {
   if (typeof window === 'undefined') return '';
   return `${window.location.origin}/?h=${encodeURIComponent(hotelId)}`;
+}
+
+/**
+ * Real-time subscription to the canonical hotel workspace bound to the current
+ * domain (e.g. `domain-hotelsk-topaz-vercel-app`). Uses includeMetadataChanges
+ * so callers can tell when the server has definitively answered.
+ */
+export function subscribeDomainBinding(
+  domainKey: string,
+  onUpdate: (binding: DomainBinding | null, meta: SnapshotMeta) => void,
+  onError?: (error: unknown) => void
+): () => void {
+  const safeKey = sanitizeId(domainKey);
+  if (!safeKey) {
+    onUpdate(null, { fromCache: false, hasPendingWrites: false });
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, 'domains', safeKey),
+    { includeMetadataChanges: true },
+    (snap) => {
+      const meta: SnapshotMeta = {
+        fromCache: snap.metadata.fromCache,
+        hasPendingWrites: snap.metadata.hasPendingWrites,
+      };
+      if (!snap.exists()) {
+        onUpdate(null, meta);
+        return;
+      }
+      const d = snap.data();
+      const hotelId = sanitizeId(String(d.hotelId || ''));
+      if (!hotelId) {
+        onUpdate(null, meta);
+        return;
+      }
+      onUpdate(
+        {
+          domainKey: String(d.domainKey || safeKey),
+          hostname: String(d.hostname || getCurrentDomainHostname() || safeKey),
+          hotelId,
+          ...(d.hotelName ? { hotelName: String(d.hotelName) } : {}),
+        },
+        meta
+      );
+    },
+    (error) => {
+      onError?.(error);
+    }
+  );
+}
+
+/** Binds the current domain to the given hotel workspace (admin only per firestore.rules). */
+export async function bindDomainToHotel(params: {
+  domainKey: string;
+  hostname: string;
+  hotelId: string;
+  hotelName?: string;
+}): Promise<void> {
+  const safeKey = sanitizeId(params.domainKey);
+  const safeHotelId = sanitizeId(params.hotelId);
+  const safeHost = (params.hostname || 'localhost').trim().toLowerCase().slice(0, 180);
+  if (!safeKey || !safeHotelId || !safeHost) return;
+  const path = `domains/${safeKey}`;
+  try {
+    await setDoc(doc(db, 'domains', safeKey), {
+      domainKey: safeKey,
+      hostname: safeHost,
+      hotelId: safeHotelId,
+      ...(params.hotelName ? { hotelName: params.hotelName.slice(0, 80) } : {}),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
 }
 
 export async function signInHotelCloud(): Promise<User> {

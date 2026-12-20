@@ -91,3 +91,13 @@ export async function testConnection(): Promise<boolean> {
 }
 
 export const BOOTSTRAP_ADMIN_EMAIL = 'diabymamadou3344@gmail.com';
+export const BOOTSTRAP_ADMIN_EMAILS = [
+  'diabymamadou3344@gmail.com',
+  'diaby607622@gmail.com',
+  'diaby90071@gmail.com',
+];
+
+export function isBootstrapAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  return BOOTSTRAP_ADMIN_EMAILS.includes(email.trim().toLowerCase());
+}

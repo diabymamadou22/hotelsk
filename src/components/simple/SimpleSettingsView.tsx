@@ -24,7 +24,7 @@ import {
   stopContinuousAlarm,
   unlockAudio,
 } from '../../lib/alarmSound';
-import { HotelMember, buildHotelShareUrl } from '../../lib/cloudSync';
+import { HotelMember, buildDomainUrl, buildHotelShareUrl } from '../../lib/cloudSync';
 import { CustomGalleryImage, createCustomImageEntry } from '../../lib/customGallery';
 import { formatDateTime, formatFCFA, safeId } from '../../lib/format';
 import { changePin, hashPin, isValidPinFormat } from '../../lib/pinAuth';
@@ -80,6 +80,9 @@ export function SimpleSettingsView({
   cloudLiveActive,
   cloudHotelId,
   cloudIsOwner,
+  cloudIsBootstrapAdmin,
+  domainHostname,
+  domainBoundHotelId,
   cloudMembers,
   resolveUrl,
   onUpdateSettings,
@@ -95,6 +98,7 @@ export function SimpleSettingsView({
   onCloudSignOut,
   onCloudPush,
   onCloudPull,
+  onBindCurrentDomain,
   onApproveMember,
   onRemoveMember,
   onExportBackup,
@@ -111,6 +115,9 @@ export function SimpleSettingsView({
   cloudLiveActive: boolean;
   cloudHotelId: string | null;
   cloudIsOwner: boolean;
+  cloudIsBootstrapAdmin: boolean;
+  domainHostname: string;
+  domainBoundHotelId: string | null;
   cloudMembers: HotelMember[];
   resolveUrl: (url?: string) => string | undefined;
   onUpdateSettings: (patch: Partial<SimpleSettings>) => void;
@@ -129,6 +136,7 @@ export function SimpleSettingsView({
   onCloudSignOut: () => void;
   onCloudPush: () => void;
   onCloudPull: () => void;
+  onBindCurrentDomain: () => void;
   onApproveMember: (member: HotelMember, role: 'reception' | 'gerant') => void;
   onRemoveMember: (memberUid: string) => void;
   onExportBackup: () => void;
@@ -142,6 +150,7 @@ export function SimpleSettingsView({
   const [confirmResetDemo, setConfirmResetDemo] = useState(false);
   const [confirmDeleteRoomId, setConfirmDeleteRoomId] = useState<string | null>(null);
   const [copiedShareLink, setCopiedShareLink] = useState(false);
+  const [copiedDomainLink, setCopiedDomainLink] = useState(false);
 
   // Staff member form
   const [staffName, setStaffName] = useState('');
@@ -152,14 +161,28 @@ export function SimpleSettingsView({
   const logoFileRef = useRef<HTMLInputElement | null>(null);
   const backupFileRef = useRef<HTMLInputElement | null>(null);
 
+  const domainUrl = buildDomainUrl();
+  const domainMatchesHotel = Boolean(cloudHotelId && domainBoundHotelId === cloudHotelId);
   const shareUrl = cloudHotelId ? buildHotelShareUrl(cloudHotelId) : '';
+
+  const handleCopyDomainUrl = async () => {
+    if (!domainUrl) return;
+    try {
+      await navigator.clipboard.writeText(domainUrl);
+      setCopiedDomainLink(true);
+      onNotify('Lien du domaine copié.');
+      setTimeout(() => setCopiedDomainLink(false), 2500);
+    } catch {
+      onNotify('Impossible de copier automatiquement.', 'warn');
+    }
+  };
 
   const handleCopyShareUrl = async () => {
     if (!shareUrl) return;
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopiedShareLink(true);
-      onNotify('Lien multi-appareils copié.');
+      onNotify('Lien direct copié.');
       setTimeout(() => setCopiedShareLink(false), 2500);
     } catch {
       onNotify('Impossible de copier automatiquement.', 'warn');
@@ -311,25 +334,55 @@ export function SimpleSettingsView({
           )}
         </div>
 
-        {cloudUserEmail && shareUrl && (
+        {domainUrl && (
           <div className="pt-3 border-t border-[#F1F5F9] space-y-2">
-            <p className="text-xs font-medium text-[#374151]">
-              Lien partagé pour les autres appareils (même compte Google ou équipe autorisée)
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[#111827]">
+                Lien unique du domaine ({domainHostname || 'actuel'})
+                <span
+                  className={`ml-2 text-[11px] font-medium ${
+                    domainMatchesHotel
+                      ? 'text-[#059669]'
+                      : domainBoundHotelId
+                      ? 'text-[#B45309]'
+                      : 'text-[#6B7280]'
+                  }`}
+                >
+                  {domainMatchesHotel
+                    ? '· Lié en temps réel'
+                    : domainBoundHotelId
+                    ? '· Lié à un autre espace'
+                    : '· Non encore lié'}
+                </span>
+              </p>
+              {cloudUserEmail && cloudIsBootstrapAdmin && cloudHotelId && !domainMatchesHotel && (
+                <button
+                  type="button"
+                  disabled={cloudSyncing}
+                  onClick={onBindCurrentDomain}
+                  className="h-8 px-3 rounded-lg bg-[#111827] text-white text-[11px] font-semibold hover:bg-[#1F2937] disabled:opacity-50"
+                >
+                  Lier ce domaine à cet hôtel
+                </button>
+              )}
+            </div>
+            <p className="text-[11px] text-[#6B7280]">
+              Tous les appareils qui ouvrent cette adresse se connectent automatiquement aux mêmes données en temps réel.
             </p>
             <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
                 readOnly
-                value={shareUrl}
-                aria-label="Lien partagé multi-appareils"
+                value={domainUrl}
+                aria-label="Adresse unique du domaine"
                 className="flex-1 h-9 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-xs font-mono text-[#374151]"
               />
               <button
                 type="button"
-                onClick={handleCopyShareUrl}
+                onClick={handleCopyDomainUrl}
                 className="h-9 px-3.5 rounded-xl border border-[#E5E7EB] bg-white text-xs font-semibold text-[#111827] hover:bg-[#F6F7F9] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
-                {copiedShareLink ? (
+                {copiedDomainLink ? (
                   <>
                     <Check className="w-3.5 h-3.5 text-[#059669]" />
                     <span>Copié</span>
@@ -342,6 +395,28 @@ export function SimpleSettingsView({
                 )}
               </button>
             </div>
+            {cloudUserEmail && shareUrl && !domainMatchesHotel && (
+              <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                <input
+                  type="text"
+                  readOnly
+                  value={shareUrl}
+                  aria-label="Lien direct alternatif"
+                  className="flex-1 h-8 px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] text-[11px] font-mono text-[#6B7280]"
+                />
+                <button
+                  type="button"
+                  onClick={handleCopyShareUrl}
+                  className="h-8 px-3 rounded-lg border border-[#E5E7EB] bg-white text-[11px] font-medium text-[#374151] hover:bg-[#F6F7F9] inline-flex items-center justify-center gap-1 whitespace-nowrap"
+                >
+                  {copiedShareLink ? <Check className="w-3 h-3 text-[#059669]" /> : <Copy className="w-3 h-3" />}
+                  <span>Lien ?h=</span>
+                </button>
+              </div>
+            )}
+            <p className="text-[11px] text-[#6B7280]">
+              Domaine externe (Vercel) : pensez à ajouter <strong>{domainHostname}</strong> dans Firebase Console → Authentication → Settings → Domaines autorisés.
+            </p>
           </div>
         )}
 

@@ -939,5 +939,27 @@ service cloud.firestore {
         allow delete: if isValidId(hotelId) && isValidId(requestId) && isHotelMember(hotelId);
       }
     }
+
+    // Domain-to-hotel binding: non-PII pointer so every device opening the same
+    // domain (e.g. https://hotelsk-topaz.vercel.app/) automatically syncs with
+    // the exact same real-time Firestore workspace without needing ?h=... params.
+    function isValidDomainBinding(data, domainKey) {
+      return data.keys().hasAll(['domainKey', 'hostname', 'hotelId', 'updatedAt'])
+        && data.keys().hasOnly(['domainKey', 'hostname', 'hotelId', 'hotelName', 'updatedAt'])
+        && data.domainKey == domainKey && isValidId(data.domainKey)
+        && data.hostname is string && data.hostname.size() >= 1 && data.hostname.size() <= 180
+        && isValidId(data.hotelId)
+        && (!('hotelName' in data) || (data.hotelName is string && data.hotelName.size() <= 80))
+        && data.updatedAt is timestamp;
+    }
+
+    match /domains/{domainKey} {
+      allow get: if isValidId(domainKey);
+      allow list: if isAdmin();
+      allow create, update: if isValidId(domainKey) && isAdmin()
+        && isValidDomainBinding(incoming(), domainKey)
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(domainKey) && isAdmin();
+    }
   }
 }

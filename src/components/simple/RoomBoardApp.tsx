@@ -33,13 +33,17 @@ import {
   unlockAudio,
 } from '../../lib/alarmSound';
 import {
+  DomainBinding,
   GuestExtensionRequest,
   HotelMember,
   SyncCollectionName,
   SyncDiffCache,
+  bindDomainToHotel,
   buildGuestStayUrl,
   createSyncDiffCache,
   deleteGuestExtensionRequest,
+  getCurrentDomainHostname,
+  getCurrentDomainKey,
   publishPublicStayPass,
   pullHotelWorkspace,
   pushHotelWorkspace,
@@ -48,6 +52,7 @@ import {
   requestHotelAccess,
   signInHotelCloud,
   signOutHotelCloud,
+  subscribeDomainBinding,
   subscribeHotelMembers,
   subscribeHotelWorkspace,
   subscribeIncomingExtensionRequests,
@@ -61,7 +66,7 @@ import {
   isCustomImageRef,
   loadCustomGalleryImages,
 } from '../../lib/customGallery';
-import { auth } from '../../lib/firebase';
+import { auth, isBootstrapAdminEmail } from '../../lib/firebase';
 import { formatFCFA, formatTimeShort, safeId } from '../../lib/format';
 import { getSessionPinUnlocked, setSessionPinUnlocked } from '../../lib/pinAuth';
 import { BRAND_IMAGES } from '../../lib/seedData';
@@ -163,22 +168,30 @@ const CORE_SERVER_COLS: SyncCollectionName[] = [
 
 export function RoomBoardApp() {
   const [state, setState] = useState<SimpleState>(() => loadSimpleState());
-  const [cloudHotelIdParam] = useState<string | null>(() => {
+  const [domainHostname] = useState<string>(() => getCurrentDomainHostname());
+  const [domainKey] = useState<string>(() => getCurrentDomainKey());
+  const [domainBinding, setDomainBinding] = useState<DomainBinding | null>(null);
+  const [domainBindingState, setDomainBindingState] = useState<
+    'loading' | 'found' | 'missing' | 'error'
+  >('loading');
+  const [explicitUrlHotelId] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     const params = new URLSearchParams(window.location.search);
     const fromUrl = params.get('h');
-    if (fromUrl) {
-      const isPublic = params.get('reserver') === '1' || params.get('suivi') === '1';
-      if (!isPublic) {
-        try {
-          localStorage.setItem(SHARED_TARGET_KEY, fromUrl);
-          sessionStorage.setItem(SHARED_TARGET_KEY, fromUrl);
-        } catch {
-          // ignore
-        }
+    if (!fromUrl) return null;
+    const isPublic = params.get('reserver') === '1' || params.get('suivi') === '1';
+    if (!isPublic) {
+      try {
+        localStorage.setItem(SHARED_TARGET_KEY, fromUrl);
+        sessionStorage.setItem(SHARED_TARGET_KEY, fromUrl);
+      } catch {
+        // ignore
       }
-      return fromUrl;
     }
+    return fromUrl;
+  });
+  const [savedTargetHotelId, setSavedTargetHotelId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
     try {
       return (
         localStorage.getItem(SHARED_TARGET_KEY) || sessionStorage.getItem(SHARED_TARGET_KEY)
@@ -198,6 +211,7 @@ export function RoomBoardApp() {
   });
   const [cloudUserUid, setCloudUserUid] = useState<string | null>(null);
   const [cloudUserEmail, setCloudUserEmail] = useState<string | null>(null);
+  const [cloudUserVerified, setCloudUserVerified] = useState<boolean>(false);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [cloudLiveActive, setCloudLiveActive] = useState(false);
   const [cloudMembers, setCloudMembers] = useState<HotelMember[]>([]);
@@ -359,12 +373,52 @@ export function RoomBoardApp() {
     };
   }, [state.settings.wakeLockEnabled]);
 
+  // Subscribe in real time to the canonical hotel bound to this domain (even before login)
+  useEffect(() => {
+    if (isGuestTrackingView) return;
+    let cancelled = false;
+    const unsub = subscribeDomainBinding(
+      domainKey,
+      (binding, meta) => {
+        if (cancelled) return;
+        if (binding) {
+          setDomainBinding(binding);
+          setDomainBindingState('found');
+          if (!explicitUrlHotelId && !publicView) {
+            setSavedTargetHotelId(binding.hotelId);
+            try {
+              localStorage.setItem(SHARED_TARGET_KEY, binding.hotelId);
+              sessionStorage.setItem(SHARED_TARGET_KEY, binding.hotelId);
+            } catch {
+              // ignore storage errors
+            }
+          }
+          return;
+        }
+        // Wait for server confirmation before declaring domain unbound
+        if (!meta.fromCache) {
+          setDomainBinding(null);
+          setDomainBindingState('missing');
+        }
+      },
+      () => {
+        if (cancelled) return;
+        setDomainBindingState('error');
+      }
+    );
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [domainKey, explicitUrlHotelId, publicView, isGuestTrackingView]);
+
   // Firebase Auth listener
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, (user) => {
       if (!user) {
         setCloudUserUid(null);
         setCloudUserEmail(null);
+        setCloudUserVerified(false);
         setCloudLiveActive(false);
         setCloudMembers([]);
         setMyMembership(null);
@@ -374,15 +428,34 @@ export function RoomBoardApp() {
       }
       setCloudUserUid(user.uid);
       setCloudUserEmail(user.email || user.displayName || 'Compte connecté');
+      setCloudUserVerified(Boolean(user.emailVerified));
     });
     return () => {
       unsubAuth();
     };
   }, []);
 
-  // Determine whether this device targets its own workspace or a shared team link (?h={ownerUid})
+  const isCloudBootstrapAdmin = Boolean(cloudUserVerified && isBootstrapAdminEmail(cloudUserEmail));
+  const targetSharedHotelId = explicitUrlHotelId || domainBinding?.hotelId || savedTargetHotelId;
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+  // Wait for domain server check when online and no explicit ?h= param is present so a second
+  // device never accidentally creates a separate workspace before discovering the domain binding.
+  const waitingForDomainCheck = Boolean(
+    !publicView &&
+      !isOffline &&
+      cloudUserUid &&
+      !explicitUrlHotelId &&
+      domainBindingState === 'loading'
+  );
+
+  // Determine whether this device targets its own workspace or the shared domain hotel
   const isJoiningSharedHotel = Boolean(
-    !publicView && cloudUserUid && cloudHotelIdParam && cloudHotelIdParam !== cloudUserUid
+    !publicView &&
+      cloudUserUid &&
+      targetSharedHotelId &&
+      targetSharedHotelId !== cloudUserUid &&
+      !isCloudBootstrapAdmin
   );
   const sharedAccessApproved =
     isJoiningSharedHotel &&
@@ -390,16 +463,18 @@ export function RoomBoardApp() {
     myMembership !== 'loading' &&
     myMembership !== 'unavailable' &&
     (myMembership.role === 'reception' || myMembership.role === 'gerant');
-  const activeHotelId = publicView
+  const activeHotelId = publicView || waitingForDomainCheck
     ? null
     : cloudUserUid
     ? isJoiningSharedHotel
       ? sharedAccessApproved
-        ? cloudHotelIdParam
+        ? targetSharedHotelId
         : null
-      : cloudUserUid
+      : targetSharedHotelId || cloudUserUid
     : null;
-  const cloudIsOwner = Boolean(activeHotelId && cloudUserUid && activeHotelId === cloudUserUid);
+  const cloudIsOwner = Boolean(
+    activeHotelId && cloudUserUid && (activeHotelId === cloudUserUid || isCloudBootstrapAdmin)
+  );
   const cloudCanManage =
     cloudIsOwner ||
     (myMembership !== null &&
@@ -407,21 +482,48 @@ export function RoomBoardApp() {
       myMembership !== 'unavailable' &&
       myMembership.role === 'gerant');
 
-  // When joining another Google account's hotel via ?h=..., subscribe to membership approval status
+  // When joining another Google account's hotel on this domain, subscribe to membership approval status
   useEffect(() => {
-    if (!isJoiningSharedHotel || !cloudUserUid || !cloudHotelIdParam) {
+    if (!isJoiningSharedHotel || !cloudUserUid || !targetSharedHotelId) {
       setMyMembership(null);
       return;
     }
     setMyMembership('loading');
     const unsub = subscribeMyMembership(
-      cloudHotelIdParam,
+      targetSharedHotelId,
       cloudUserUid,
       (member) => setMyMembership(member),
       () => setMyMembership('unavailable')
     );
     return () => unsub();
-  }, [isJoiningSharedHotel, cloudUserUid, cloudHotelIdParam]);
+  }, [isJoiningSharedHotel, cloudUserUid, targetSharedHotelId]);
+
+  // Auto-bind this domain to the admin's workspace when the domain is unbound so every
+  // other device opening the same domain automatically converges on this exact hotel.
+  const autoBindAttemptedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!activeHotelId || !cloudLiveActive || !isCloudBootstrapAdmin) return;
+    if (domainBindingState !== 'missing' || domainBinding) return;
+    const attemptKey = `${domainKey}:${activeHotelId}`;
+    if (autoBindAttemptedRef.current === attemptKey) return;
+    autoBindAttemptedRef.current = attemptKey;
+    bindDomainToHotel({
+      domainKey,
+      hostname: domainHostname || 'localhost',
+      hotelId: activeHotelId,
+      hotelName: stateRef.current.settings.hotelName,
+    }).catch(() => {
+      autoBindAttemptedRef.current = null;
+    });
+  }, [
+    activeHotelId,
+    cloudLiveActive,
+    isCloudBootstrapAdmin,
+    domainBindingState,
+    domainBinding,
+    domainKey,
+    domainHostname,
+  ]);
 
   // Real-time workspace subscription (onSnapshot) across all connected devices
   useEffect(() => {
@@ -1948,6 +2050,7 @@ export function RoomBoardApp() {
       const user = await signInHotelCloud();
       setCloudUserUid(user.uid);
       setCloudUserEmail(user.email || user.displayName || 'Compte connecté');
+      setCloudUserVerified(Boolean(user.emailVerified));
       pushToast(`Connecté : ${user.email || 'Compte Google'}. Synchro temps réel active.`);
     } catch (err) {
       const code = (err as { code?: string } | null)?.code || '';
@@ -1973,6 +2076,7 @@ export function RoomBoardApp() {
       await signOutHotelCloud();
       setCloudUserUid(null);
       setCloudUserEmail(null);
+      setCloudUserVerified(false);
       setCloudLiveActive(false);
       setCloudMembers([]);
       syncCacheRef.current = null;
@@ -1985,12 +2089,38 @@ export function RoomBoardApp() {
     }
   };
 
-  const handleRequestSharedAccess = async () => {
-    const currentUser = auth.currentUser;
-    if (!currentUser || !cloudHotelIdParam) return;
+  const handleBindCurrentDomain = async () => {
+    if (!activeHotelId) {
+      pushToast('Connectez-vous d’abord avec Google.', 'warn');
+      return;
+    }
     setCloudSyncing(true);
     try {
-      await requestHotelAccess(cloudHotelIdParam, currentUser);
+      await bindDomainToHotel({
+        domainKey,
+        hostname: domainHostname || 'localhost',
+        hotelId: activeHotelId,
+        hotelName: state.settings.hotelName,
+      });
+      pushToast(
+        `Domaine ${domainHostname || 'actuel'} lié en temps réel à cet hôtel.`
+      );
+    } catch {
+      pushToast(
+        'Liaison du domaine réservée au compte administrateur.',
+        'err'
+      );
+    } finally {
+      setCloudSyncing(false);
+    }
+  };
+
+  const handleRequestSharedAccess = async () => {
+    const currentUser = auth.currentUser;
+    if (!currentUser || !targetSharedHotelId) return;
+    setCloudSyncing(true);
+    try {
+      await requestHotelAccess(targetSharedHotelId, currentUser);
       pushToast('Demande envoyée au gérant. En attente d’autorisation.');
     } catch {
       pushToast(
@@ -2147,7 +2277,13 @@ export function RoomBoardApp() {
       <PublicBookingPage
         rooms={state.rooms}
         settings={state.settings}
-        cloudHotelIdParam={cloudHotelIdParam}
+        cloudHotelIdParam={
+          explicitUrlHotelId ||
+          domainBinding?.hotelId ||
+          activeHotelId ||
+          state.settings.cloudHotelId ||
+          savedTargetHotelId
+        }
         resolveUrl={resolveUrl}
         onSaveLocalReservation={(res) => {
           handleAddReservation(res);
@@ -2421,17 +2557,19 @@ export function RoomBoardApp() {
                   <Cloud className="w-3.5 h-3.5 shrink-0 text-[#2563EB]" />
                   <p className="text-xs font-medium truncate">
                     {!cloudUserUid
-                      ? cloudHotelIdParam
-                        ? 'Connectez Google pour synchroniser cet appareil en direct.'
-                        : 'Mode local — connectez Google pour synchroniser tous vos appareils.'
+                      ? targetSharedHotelId
+                        ? `Domaine ${domainHostname || 'actuel'} lié — connectez Google pour synchroniser en direct.`
+                        : `Mode local — connectez Google pour synchroniser tous les appareils sur ${domainHostname || 'ce domaine'}.`
+                      : waitingForDomainCheck
+                      ? 'Recherche de l’espace partagé du domaine…'
                       : myMembership === 'loading'
                       ? 'Connexion à l’hôtel partagé…'
                       : myMembership === 'unavailable'
                       ? 'Utilisez le compte Google principal (ou publiez firestore.rules).'
                       : myMembership && myMembership.role === 'pending'
                       ? 'En attente d’autorisation du gérant (Réglages).'
-                      : cloudHotelIdParam && isJoiningSharedHotel && myMembership === null
-                      ? 'Demandez l’accès pour synchroniser cet appareil.'
+                      : targetSharedHotelId && isJoiningSharedHotel && myMembership === null
+                      ? `Demandez l’accès pour synchroniser cet appareil sur ${domainHostname || 'ce domaine'}.`
                       : 'Synchronisation temps réel en cours…'}
                   </p>
                 </div>
@@ -3347,6 +3485,9 @@ export function RoomBoardApp() {
             cloudLiveActive={cloudLiveActive}
             cloudHotelId={activeHotelId}
             cloudIsOwner={cloudIsOwner}
+            cloudIsBootstrapAdmin={isCloudBootstrapAdmin}
+            domainHostname={domainHostname}
+            domainBoundHotelId={domainBinding?.hotelId || null}
             cloudMembers={cloudMembers}
             resolveUrl={resolveUrl}
             onUpdateSettings={handleUpdateSettings}
@@ -3365,6 +3506,7 @@ export function RoomBoardApp() {
             onCloudSignOut={handleCloudSignOut}
             onCloudPush={handleCloudPush}
             onCloudPull={handleCloudPull}
+            onBindCurrentDomain={handleBindCurrentDomain}
             onApproveMember={handleApproveMember}
             onRemoveMember={handleRemoveMember}
             onExportBackup={handleExportBackup}
