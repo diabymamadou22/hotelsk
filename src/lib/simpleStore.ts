@@ -131,6 +131,10 @@ export interface ActiveStay {
   lastGuestExtensionAt?: string;
   lastGuestExtensionLabel?: string;
   lastGuestExtensionAmount?: number;
+  /** Automatic pre-expiry SMS reminder tracking. */
+  smsReminderSentAt?: string;
+  smsReminderStatus?: 'sent' | 'failed';
+  smsReminderError?: string;
 }
 
 export interface StayHistoryItem {
@@ -314,6 +318,19 @@ export const DEFAULT_FNE_SETTINGS: FneSettings = {
   nextFneSeq: 1,
 };
 
+export interface SmsReminderSettings {
+  enabled: boolean;
+  leadMinutes: number;
+  template: string;
+}
+
+export const DEFAULT_SMS_REMINDER_SETTINGS: SmsReminderSettings = {
+  enabled: false,
+  leadMinutes: 10,
+  template:
+    '{hotel} : Bonjour {client}, il reste {minutes} min pour la Ch. {chambre} (fin à {heure_fin}). Merci de prévenir la réception pour prolonger.',
+};
+
 export interface SimpleSettings {
   hotelName: string;
   hotelPhone: string;
@@ -330,6 +347,8 @@ export interface SimpleSettings {
   warn5MinBefore: boolean;
   /** Lead time in minutes for pre-expiry reminder & WhatsApp prompt (default 10). */
   preAlertMinutes?: number;
+  /** Automatic pre-expiry SMS reminder configuration. */
+  smsReminder?: SmsReminderSettings;
   pinEnabled: boolean;
   repeatMinutes: number;
   /** Sequential receipt counter (e.g. 1 -> REC-0001). */
@@ -385,6 +404,7 @@ export const DEFAULT_SIMPLE_SETTINGS: SimpleSettings = {
   browserPushEnabled: true,
   warn5MinBefore: true,
   preAlertMinutes: 10,
+  smsReminder: DEFAULT_SMS_REMINDER_SETTINGS,
   pinEnabled: true,
   repeatMinutes: 2,
   nextReceiptSeq: 1,

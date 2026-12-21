@@ -12,6 +12,7 @@ import {
   Lock,
   LogOut,
   MessageCircle,
+  MessageSquare,
   MoreHorizontal,
   Pencil,
   Phone,
@@ -79,6 +80,13 @@ import {
 import { auth, isBootstrapAdminEmail } from '../../lib/firebase';
 import { formatFCFA, formatTimeShort, safeId } from '../../lib/format';
 import { getSessionPinUnlocked, setSessionPinUnlocked } from '../../lib/pinAuth';
+import {
+  buildSmsHref,
+  buildSmsReminderMessage,
+  fetchSmsGatewayStatus,
+  getSmsLeadMinutes,
+  sendSmsViaGateway,
+} from '../../lib/smsReminder';
 import { BRAND_IMAGES } from '../../lib/seedData';
 import {
   ActiveStay,
@@ -271,7 +279,19 @@ export function RoomBoardApp() {
   const [toasts, setToasts] = useState<InlineToast[]>([]);
   const lastAlarmRef = useRef<Map<string, number>>(new Map());
   const preAlertedRef = useRef<Set<string>>(new Set());
+  const smsAttemptedRef = useRef<Set<string>>(new Set());
+  const [smsGatewayReady, setSmsGatewayReady] = useState(false);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchSmsGatewayStatus().then((st) => {
+      if (active) setSmsGatewayReady(st.configured);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const isManager = !state.settings.pinEnabled || staffSession.role === 'gerant';
   const isHousekeeping = state.settings.pinEnabled && staffSession.role === 'menage';
@@ -1068,7 +1088,7 @@ export function RoomBoardApp() {
               window.focus();
               notif.close();
             };
-          } catch {
+              } catch {
             if ('serviceWorker' in navigator) {
               navigator.serviceWorker.ready
                 .then((reg) =>
@@ -1082,6 +1102,68 @@ export function RoomBoardApp() {
             }
           }
         }
+      }
+
+      // Automatic SMS reminder trigger (runs once per stay when gateway is configured)
+      const smsEnabled = Boolean(state.settings.smsReminder?.enabled);
+      const smsLeadMs = getSmsLeadMinutes(state.settings) * 60 * 1000;
+      const validPhone = Boolean(stay.guestPhone && stay.guestPhone.replace(/\D/g, '').length >= 7);
+      if (
+        smsEnabled &&
+        smsGatewayReady &&
+        validPhone &&
+        stay.guestPhone &&
+        remainingMs > 0 &&
+        remainingMs <= smsLeadMs &&
+        !stay.smsReminderSentAt &&
+        !smsAttemptedRef.current.has(stay.id)
+      ) {
+        smsAttemptedRef.current.add(stay.id);
+        const minsLeftSms = Math.max(1, Math.ceil(remainingMs / 60000));
+        const roomForSms = state.rooms.find((r) => r.id === stay.roomId);
+        const guestPassUrl = stay.guestToken
+          ? buildGuestStayUrl({
+              hotelId: activeHotelId || '',
+              stay,
+              room: roomForSms,
+              hotelName: state.settings.hotelName,
+              hotelPhone: state.settings.hotelPhone,
+            })
+          : undefined;
+        const smsText = buildSmsReminderMessage({
+          template: state.settings.smsReminder?.template,
+          hotelName: state.settings.hotelName,
+          stay,
+          minutesLeft: minsLeftSms,
+          endTimeLabel: formatTimeShort(stay.endsAt),
+          guestPassUrl,
+        });
+        void sendSmsViaGateway({
+          to: stay.guestPhone,
+          message: smsText,
+          stayId: stay.id,
+          roomNumber: stay.roomNumber,
+        }).then((res) => {
+          const sentAt = new Date().toISOString();
+          setState((prev) => ({
+            ...prev,
+            stays: prev.stays.map((s) =>
+              s.id === stay.id
+                ? {
+                    ...s,
+                    smsReminderSentAt: sentAt,
+                    smsReminderStatus: res.ok ? 'sent' : 'failed',
+                    smsReminderError: res.ok ? undefined : res.message,
+                  }
+                : s
+            ),
+          }));
+          if (res.ok) {
+            pushToast(`SMS de rappel envoyé (Ch. ${stay.roomNumber}).`);
+          } else {
+            pushToast(`SMS auto non envoyé (Ch. ${stay.roomNumber}) : ${res.message}`, 'warn');
+          }
+        });
       }
 
       // Expired timer handling + clickable reminder notification to stop the alarm
@@ -1456,9 +1538,10 @@ export function RoomBoardApp() {
     const nextAmount = stay.amount + safeExtra;
     const nextDeposit = paidNow ? prevPaid + safeExtra : prevPaid;
 
-    // Reset alarm & snooze flags so it rings again at the new end time
+    // Reset alarm, snooze & SMS flags so reminders trigger again at the new end time
     lastAlarmRef.current.delete(stay.id);
     preAlertedRef.current.delete(stay.id);
+    smsAttemptedRef.current.delete(stay.id);
 
     const updatedStayPreview: ActiveStay = {
       ...stay,
@@ -1471,6 +1554,9 @@ export function RoomBoardApp() {
       alertDismissed: false,
       preAlertPlayed: false,
       snoozedUntil: undefined,
+      smsReminderSentAt: undefined,
+      smsReminderStatus: undefined,
+      smsReminderError: undefined,
     };
     if (activeHotelId) {
       const targetRoom = state.rooms.find((r) => r.id === stay.roomId);
@@ -1579,6 +1665,7 @@ export function RoomBoardApp() {
     stopContinuousAlarm();
     lastAlarmRef.current.delete(stay.id);
     preAlertedRef.current.delete(stay.id);
+    smsAttemptedRef.current.delete(stay.id);
     if (activeHotelId && stay.guestToken) {
       const targetRoom = state.rooms.find((r) => r.id === stay.roomId);
       publishPublicStayPass(activeHotelId, stay, state.settings, targetRoom, 'annule');
@@ -1617,6 +1704,7 @@ export function RoomBoardApp() {
     stopContinuousAlarm();
     lastAlarmRef.current.delete(stay.id);
     preAlertedRef.current.delete(stay.id);
+    smsAttemptedRef.current.delete(stay.id);
     if (activeHotelId && stay.guestToken) {
       const targetRoom = state.rooms.find((r) => r.id === stay.roomId);
       publishPublicStayPass(activeHotelId, stay, state.settings, targetRoom, 'termine');
@@ -2827,16 +2915,36 @@ export function RoomBoardApp() {
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     {hasPhone && stay.guestPhone && (
-                      <a
-                        href={buildWhatsAppHref(stay.guestPhone, reminderMsg)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={() => handleDismissPreAlert(stay.id)}
-                        className="h-9 sm:h-8 px-3 rounded-lg bg-[#16A34A] text-white text-xs sm:text-[11px] font-semibold hover:bg-[#15803D] inline-flex items-center gap-1 whitespace-nowrap"
-                      >
-                        <MessageCircle className="w-3.5 h-3.5" />
-                        <span>WhatsApp</span>
-                      </a>
+                      <>
+                        <a
+                          href={buildWhatsAppHref(stay.guestPhone, reminderMsg)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => handleDismissPreAlert(stay.id)}
+                          className="h-9 sm:h-8 px-3 rounded-lg bg-[#16A34A] text-white text-xs sm:text-[11px] font-semibold hover:bg-[#15803D] inline-flex items-center gap-1 whitespace-nowrap"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          <span>WhatsApp</span>
+                        </a>
+                        <a
+                          href={buildSmsHref(
+                            stay.guestPhone,
+                            buildSmsReminderMessage({
+                              template: state.settings.smsReminder?.template,
+                              hotelName: state.settings.hotelName,
+                              stay,
+                              minutesLeft: minsLeft,
+                              endTimeLabel: formatTimeShort(stay.endsAt),
+                              guestPassUrl,
+                            })
+                          )}
+                          onClick={() => handleDismissPreAlert(stay.id)}
+                          className="h-9 sm:h-8 px-2.5 rounded-lg bg-[#2563EB] text-white text-xs sm:text-[11px] font-semibold hover:bg-[#1D4ED8] inline-flex items-center gap-1 whitespace-nowrap"
+                        >
+                          <MessageSquare className="w-3.5 h-3.5" />
+                          <span>SMS</span>
+                        </a>
+                      </>
                     )}
                     <button
                       type="button"

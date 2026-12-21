@@ -1,7 +1,24 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import QRCode from 'qrcode';
-import { Check, Copy, MessageCircle, Printer, QrCode, Wifi, X } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  FileDown,
+  HelpCircle,
+  MessageCircle,
+  Printer,
+  QrCode,
+  Usb,
+  Wifi,
+  X,
+} from 'lucide-react';
 import { formatDateTime, formatFCFA, formatTimeShort } from '../../lib/format';
+import {
+  exportReceiptPdf80mm,
+  isWebUsbSupported,
+  printReceiptViaWebUsb,
+} from '../../lib/thermalPrinter';
 import {
   FneInvoiceType,
   PaymentMethodSimple,
@@ -53,6 +70,9 @@ export function SimpleReceiptModal({
   const [copied, setCopied] = useState(false);
   const [fneQrUrl, setFneQrUrl] = useState<string | null>(null);
   const [guestQrUrl, setGuestQrUrl] = useState<string | null>(null);
+  const [usbPrinting, setUsbPrinting] = useState(false);
+  const [printFeedback, setPrintFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+  const [showPrinterHelp, setShowPrinterHelp] = useState(false);
 
   const fneActive = Boolean(settings.fne?.enabled && receipt?.fneReference);
   const fneTaxRate = settings.fne?.taxRatePercent ?? 0;
@@ -161,11 +181,40 @@ export function SimpleReceiptModal({
     'Merci pour votre confiance.\nConservez ce reçu jusqu’à votre sortie.';
 
   const handlePrint = () => {
+    setPrintFeedback(null);
     document.body.classList.add('printing-receipt');
     window.print();
     setTimeout(() => {
       document.body.classList.remove('printing-receipt');
-    }, 600);
+    }, 800);
+  };
+
+  const handleUsbPrint = async () => {
+    if (!receipt || usbPrinting) return;
+    setUsbPrinting(true);
+    setPrintFeedback(null);
+    const res = await printReceiptViaWebUsb(receipt, settings);
+    setUsbPrinting(false);
+    if (res.ok) {
+      setPrintFeedback({ tone: 'ok', text: `Ticket envoyé vers ${res.printerName}.` });
+    } else {
+      setPrintFeedback({ tone: 'err', text: res.message });
+      setShowPrinterHelp(true);
+    }
+  };
+
+  const handleDownloadPdf80 = () => {
+    if (!receipt) return;
+    setPrintFeedback(null);
+    try {
+      exportReceiptPdf80mm(receipt, settings);
+      setPrintFeedback({
+        tone: 'ok',
+        text: 'Ticket PDF 80 mm téléchargé : ouvrez-le et imprimez vers votre Xprinter K200.',
+      });
+    } catch {
+      setPrintFeedback({ tone: 'err', text: 'Impossible de créer le PDF 80 mm.' });
+    }
   };
 
   const hasPhone = Boolean(receipt.guestPhone && receipt.guestPhone.replace(/\D/g, '').length >= 6);
@@ -208,7 +257,7 @@ export function SimpleReceiptModal({
     }
   };
 
-  return (
+  return createPortal(
     <div
       id="printable-receipt-portal"
       className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-[#0B0D11]/75 backdrop-blur-sm p-0 sm:p-4"
@@ -491,21 +540,87 @@ export function SimpleReceiptModal({
 
         {/* Action bar (no-print) */}
         <div className="p-4 border-t border-white/10 bg-[#14171E] space-y-2 no-print">
-          <button
-            type="button"
-            onClick={handlePrint}
-            className="w-full h-12 rounded-xl bg-[#E3C58E] text-[#0B0D11] text-sm font-bold hover:bg-[#ECD3A3] active:scale-[0.99] inline-flex items-center justify-center gap-2 transition-all"
-          >
-            <Printer className="w-4 h-4" />
-            <span>Imprimer le reçu</span>
-          </button>
+          {printFeedback && (
+            <p
+              className={`text-[11px] rounded-lg px-3 py-2 border leading-snug ${
+                printFeedback.tone === 'ok'
+                  ? 'bg-[#052E16]/70 border-[#22C55E]/40 text-[#BBF7D0]'
+                  : 'bg-[#450A0A]/80 border-[#F87171]/40 text-[#FECACA]'
+              }`}
+            >
+              {printFeedback.text}
+            </p>
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="h-11 rounded-xl bg-[#E3C58E] text-[#0B0D11] text-xs sm:text-sm font-bold hover:bg-[#ECD3A3] active:scale-[0.99] inline-flex items-center justify-center gap-1.5 transition-all"
+            >
+              <Printer className="w-4 h-4 shrink-0" />
+              <span>Imprimer 80mm</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadPdf80}
+              className="h-11 rounded-xl border border-[#E3C58E]/40 bg-[#E3C58E]/10 hover:bg-[#E3C58E]/20 text-xs sm:text-sm font-semibold text-[#F5DEB3] inline-flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <FileDown className="w-4 h-4 shrink-0" />
+              <span>PDF 80mm</span>
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={handleUsbPrint}
+              disabled={usbPrinting}
+              title={
+                isWebUsbSupported()
+                  ? 'Envoi direct ESC/POS vers Xprinter K200 en USB'
+                  : 'Disponible sur Chrome / Edge en HTTPS'
+              }
+              className="h-10 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-semibold text-[#F8F6F1] inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+            >
+              <Usb className="w-3.5 h-3.5 text-[#D6B478]" />
+              <span>{usbPrinting ? 'Connexion…' : 'USB Xprinter'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowPrinterHelp((v) => !v)}
+              className="h-10 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-[#D6CFC2] inline-flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <HelpCircle className="w-3.5 h-3.5 text-[#D6B478]" />
+              <span>Aide Xprinter</span>
+            </button>
+          </div>
+          {showPrinterHelp && (
+            <div className="rounded-xl bg-[#0B0D11] border border-white/10 p-3 text-[11px] text-[#D6CFC2] space-y-1.5 leading-relaxed">
+              <p className="font-semibold text-[#F8F6F1]">
+                Xprinter K200 introuvable après installation du pilote :
+              </p>
+              <ol className="list-decimal list-inside space-y-1">
+                <li>
+                  Sur Windows, ouvrez <strong>Panneau de configuration → Imprimantes</strong>, vérifiez que la Xprinter (<strong>POS-80</strong>) est bien sur le port <strong>USB001 / USB002</strong> actif et imprimez une <em>Page de test</em>.
+                </li>
+                <li>
+                  Si le pilote n’apparaît pas ici, cliquez <strong>PDF 80mm</strong> puis ouvrez le fichier avec Windows/Chrome pour imprimer directement sur la Xprinter.
+                </li>
+                <li>
+                  Ouvrez l’application directement dans <strong>Google Chrome</strong> ou <strong>Microsoft Edge</strong> (hors fenêtre intégrée) pour afficher toutes les imprimantes installées.
+                </li>
+                <li>
+                  Le bouton <strong>USB Xprinter</strong> fonctionne sans pilote si Windows n’a pas encore verrouillé le port USB.
+                </li>
+              </ol>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-2">
             {hasPhone && receipt.guestPhone ? (
               <a
                 href={buildWhatsAppHref(receipt.guestPhone, waText)}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="h-11 rounded-xl border border-[#22C55E]/35 bg-[#16A34A]/15 hover:bg-[#16A34A]/25 text-xs font-semibold text-[#86EFAC] inline-flex items-center justify-center gap-1.5 transition-colors"
+                className="h-10 rounded-xl border border-[#22C55E]/35 bg-[#16A34A]/15 hover:bg-[#16A34A]/25 text-xs font-semibold text-[#86EFAC] inline-flex items-center justify-center gap-1.5 transition-colors"
               >
                 <MessageCircle className="w-4 h-4" />
                 <span>WhatsApp</span>
@@ -514,7 +629,7 @@ export function SimpleReceiptModal({
               <button
                 type="button"
                 onClick={handleCopy}
-                className="h-11 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-semibold text-[#F8F6F1] inline-flex items-center justify-center gap-1.5 transition-colors"
+                className="h-10 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-semibold text-[#F8F6F1] inline-flex items-center justify-center gap-1.5 transition-colors"
               >
                 {copied ? (
                   <Check className="w-4 h-4 text-[#86EFAC]" />
@@ -527,13 +642,14 @@ export function SimpleReceiptModal({
             <button
               type="button"
               onClick={onClose}
-              className="h-11 rounded-xl border border-white/15 bg-transparent hover:bg-white/5 text-xs font-semibold text-[#B8AEA0] transition-colors"
+              className="h-10 rounded-xl border border-white/15 bg-transparent hover:bg-white/5 text-xs font-semibold text-[#B8AEA0] transition-colors"
             >
               Fermer
             </button>
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

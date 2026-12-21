@@ -1,15 +1,18 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   Coffee,
   Download,
   FileText,
   Lock,
+  MessageSquare,
   Minus,
   Plus,
+  Printer,
   RotateCcw,
   Trash2,
   Upload,
+  Usb,
   UserCheck,
   Users,
   UserX,
@@ -27,6 +30,19 @@ import { formatFCFA, safeId } from '../../lib/format';
 import { changePin, hashPin, isValidPinFormat } from '../../lib/pinAuth';
 import { BRAND_IMAGES } from '../../lib/seedData';
 import {
+  DEFAULT_SMS_TEMPLATE,
+  SmsGatewayStatus,
+  buildSmsReminderMessage,
+  fetchSmsGatewayStatus,
+  sendSmsViaGateway,
+} from '../../lib/smsReminder';
+import {
+  buildTestReceipt,
+  exportReceiptPdf80mm,
+  printReceiptViaWebUsb,
+} from '../../lib/thermalPrinter';
+import {
+  DEFAULT_SMS_REMINDER_SETTINGS,
   FneInvoiceType,
   PRODUCT_CATEGORIES,
   PaymentMethodSimple,
@@ -177,6 +193,30 @@ export function SimpleSettingsView({
 
   const logoFileRef = useRef<HTMLInputElement | null>(null);
   const backupFileRef = useRef<HTMLInputElement | null>(null);
+
+  // SMS reminder gateway status & test form
+  const [smsStatus, setSmsStatus] = useState<SmsGatewayStatus | null>(null);
+  const [testSmsPhone, setTestSmsPhone] = useState('');
+  const [sendingTestSms, setSendingTestSms] = useState(false);
+  const [testingUsb, setTestingUsb] = useState(false);
+
+  useEffect(() => {
+    if (settingsTab !== 'security') return;
+    let active = true;
+    fetchSmsGatewayStatus().then((st) => {
+      if (active) setSmsStatus(st);
+    });
+    return () => {
+      active = false;
+    };
+  }, [settingsTab]);
+
+  const smsCfg = settings.smsReminder || DEFAULT_SMS_REMINDER_SETTINGS;
+  const updateSmsCfg = (patch: Partial<typeof smsCfg>) => {
+    onUpdateSettings({
+      smsReminder: { ...smsCfg, ...patch },
+    });
+  };
 
   const handlePinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1520,6 +1560,143 @@ export function SimpleSettingsView({
               <span>Autoriser</span>
             </button>
           </div>
+
+          {/* Automatic SMS reminder module */}
+          <div className="space-y-3 pt-3 border-t border-[#F1F5F9]">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-sm font-medium text-[#111827] inline-flex items-center gap-1.5">
+                  <MessageSquare className="w-4 h-4 text-[#2563EB]" />
+                  <span>SMS de rappel automatique avant la fin</span>
+                </p>
+                <p className="text-xs text-[#6B7280] mt-0.5">
+                  Envoie automatiquement un SMS au client avant l’échéance s’il a un numéro renseigné.
+                </p>
+              </div>
+              <SwitchToggle
+                checked={smsCfg.enabled}
+                onChange={(v) => updateSmsCfg({ enabled: v })}
+                label="Activer l’envoi automatique de SMS"
+              />
+            </div>
+
+            {smsStatus && (
+              <p
+                className={`text-xs rounded-xl px-3 py-2 border leading-snug ${
+                  smsStatus.configured
+                    ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
+                    : 'bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]'
+                }`}
+              >
+                {smsStatus.configured
+                  ? `Passerelle SMS active (${smsStatus.provider === 'twilio' ? 'Twilio' : 'Webhook'}). Les rappels automatiques s’envoient dès que le délai est atteint.`
+                  : 'Passerelle serveur non configurée : ajoutez TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN et TWILIO_FROM_NUMBER (ou SMS_WEBHOOK_URL) dans les variables d’environnement du serveur. En attendant, un bouton SMS manuel 1-clic reste disponible sur les alertes.'}
+              </p>
+            )}
+
+            <div className="space-y-2.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-xs text-[#6B7280] mr-1">Envoyer :</span>
+                {([5, 10, 15, 30] as const).map((min) => {
+                  const active = (smsCfg.leadMinutes || 10) === min;
+                  return (
+                    <button
+                      key={min}
+                      type="button"
+                      onClick={() => updateSmsCfg({ leadMinutes: min })}
+                      className={`h-9 px-3 rounded-lg text-xs font-semibold border transition-colors ${
+                        active
+                          ? 'bg-[#111827] border-[#111827] text-white'
+                          : 'bg-white border-[#E5E7EB] text-[#374151] hover:bg-[#F6F7F9]'
+                      }`}
+                    >
+                      {min} min avant
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-medium text-[#374151]">
+                    Modèle du SMS
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => updateSmsCfg({ template: DEFAULT_SMS_TEMPLATE })}
+                    className="text-[11px] font-semibold text-[#2563EB] hover:underline"
+                  >
+                    Réinitialiser
+                  </button>
+                </div>
+                <textarea
+                  rows={3}
+                  value={smsCfg.template}
+                  onChange={(e) => updateSmsCfg({ template: e.target.value })}
+                  maxLength={320}
+                  className="w-full p-2.5 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-xs text-[#111827] resize-none"
+                />
+                <p className="text-[11px] text-[#6B7280] mt-1">
+                  Variables : <code>{'{hotel}'}</code>, <code>{'{client}'}</code>,{' '}
+                  <code>{'{chambre}'}</code>, <code>{'{minutes}'}</code>,{' '}
+                  <code>{'{heure_fin}'}</code>, <code>{'{lien}'}</code>
+                </p>
+              </div>
+
+              <div className="rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] p-2.5 text-[11px] text-[#374151]">
+                <span className="font-semibold text-[#111827]">Aperçu : </span>
+                {buildSmsReminderMessage({
+                  template: smsCfg.template,
+                  hotelName: settings.hotelName,
+                  stay: { roomNumber: '101', guestName: 'Kouassi' },
+                  minutesLeft: smsCfg.leadMinutes || 10,
+                  endTimeLabel: '16:30',
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <input
+                  type="tel"
+                  inputMode="tel"
+                  value={testSmsPhone}
+                  onChange={(e) => setTestSmsPhone(e.target.value)}
+                  placeholder="N° test (ex. +2250700000000)"
+                  className="flex-1 min-w-[180px] h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-xs font-mono"
+                />
+                <button
+                  type="button"
+                  disabled={sendingTestSms || !testSmsPhone.trim()}
+                  onClick={async () => {
+                    setSendingTestSms(true);
+                    const msg = buildSmsReminderMessage({
+                      template: smsCfg.template,
+                      hotelName: settings.hotelName,
+                      stay: { roomNumber: '101', guestName: 'Test' },
+                      minutesLeft: smsCfg.leadMinutes || 10,
+                      endTimeLabel: new Date(Date.now() + 10 * 60000).toLocaleTimeString('fr-FR', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      }),
+                    });
+                    const res = await sendSmsViaGateway({
+                      to: testSmsPhone,
+                      message: msg,
+                      isTest: true,
+                    });
+                    setSendingTestSms(false);
+                    if (res.ok) {
+                      onNotify('SMS de test envoyé avec succès.');
+                    } else {
+                      onNotify(res.message, 'warn');
+                    }
+                  }}
+                  className="h-10 px-3.5 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] disabled:opacity-50 whitespace-nowrap"
+                >
+                  {sendingTestSms ? 'Envoi…' : 'Envoyer un test'}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
       )}
@@ -1716,6 +1893,52 @@ export function SimpleSettingsView({
           placeholder="Message en bas du reçu"
           className="w-full p-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm resize-none"
         />
+        <div className="pt-3 border-t border-[#F1F5F9] space-y-2.5">
+          <div>
+            <p className="text-sm font-semibold text-[#111827] inline-flex items-center gap-1.5">
+              <Printer className="w-4 h-4 text-[#2563EB]" />
+              <span>Imprimante thermique Xprinter K200 (80 mm)</span>
+            </p>
+            <p className="text-xs text-[#6B7280] mt-0.5 leading-relaxed">
+              Si la Xprinter n’apparaît pas après installation du pilote Windows, vérifiez le port USB actif (<strong>USB001 / USB002</strong>) dans <strong>Panneau de configuration → Imprimantes</strong>, ouvrez l’app dans Chrome/Edge, ou utilisez le ticket <strong>PDF 80 mm</strong> / <strong>USB direct</strong> ci-dessous.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={testingUsb}
+              onClick={async () => {
+                setTestingUsb(true);
+                const res = await printReceiptViaWebUsb(buildTestReceipt(settings), settings);
+                setTestingUsb(false);
+                if (res.ok) {
+                  onNotify(`Ticket de test envoyé vers ${res.printerName}.`);
+                } else {
+                  onNotify(res.message, 'warn');
+                }
+              }}
+              className="h-10 px-3.5 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5 disabled:opacity-60 whitespace-nowrap"
+            >
+              <Usb className="w-3.5 h-3.5" />
+              <span>{testingUsb ? 'Connexion…' : 'Tester USB Xprinter'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  exportReceiptPdf80mm(buildTestReceipt(settings), settings);
+                  onNotify('PDF 80 mm de test téléchargé.');
+                } catch {
+                  onNotify('Impossible de générer le PDF de test.', 'err');
+                }
+              }}
+              className="h-10 px-3.5 rounded-xl bg-white border border-[#E5E7EB] text-[#111827] text-xs font-semibold hover:bg-[#F6F7F9] inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Test PDF 80 mm</span>
+            </button>
+          </div>
+        </div>
       </section>
       )}
 

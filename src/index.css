@@ -146,47 +146,63 @@
   @page {
     margin: 4mm;
   }
+  @page receipt-80mm {
+    size: 80mm auto;
+    margin: 0mm;
+  }
   html,
   body,
   #root {
     background: #ffffff !important;
-    color: #111111 !important;
+    color: #000000 !important;
     margin: 0 !important;
     padding: 0 !important;
     height: auto !important;
     min-height: 0 !important;
     overflow: visible !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
   .no-print {
     display: none !important;
   }
-  body.printing-receipt > * {
-    visibility: hidden;
-  }
-  body.printing-receipt #printable-receipt-portal,
-  body.printing-receipt #printable-receipt-portal * {
-    visibility: visible;
+  body.printing-receipt > *:not(#printable-receipt-portal) {
+    display: none !important;
   }
   body.printing-receipt #printable-receipt-portal {
-    position: fixed !important;
-    inset: 0 !important;
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
     background: #ffffff !important;
-    display: flex !important;
-    align-items: flex-start !important;
-    justify-content: center !important;
+    backdrop-filter: none !important;
     padding: 0 !important;
     margin: 0 !important;
-    box-shadow: none !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  body.printing-receipt #printable-receipt-portal > div {
+    max-width: none !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: #ffffff !important;
     border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
   }
   #printable-receipt {
-    width: 76mm !important;
+    page: receipt-80mm;
+    width: 72mm !important;
     max-width: 100% !important;
     border: none !important;
+    border-radius: 0 !important;
     box-shadow: none !important;
-    padding: 2mm 3mm !important;
+    padding: 2mm 2mm 6mm 2mm !important;
     margin: 0 auto !important;
     color: #000000 !important;
+    background: #ffffff !important;
   }
   body.printing-qr > * {
     visibility: hidden;
