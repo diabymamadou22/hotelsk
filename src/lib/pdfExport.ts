@@ -242,15 +242,25 @@ export function exportActivityPdf(params: {
   autoTable(doc, {
     startY: y,
     margin: { left: 14, right: 14 },
-    head: [['Recu', 'Ch.', 'Client', 'Duree', 'Paiement', 'Encaisse', 'Reste', 'Total']],
+    head: [['Recu', 'Unite', 'Client', 'Duree', 'Paiement', 'Encaisse', 'Reste', 'Total']],
     body:
       history.length === 0
         ? [['-', '-', 'Aucun passage sur cette periode', '-', '-', '-', '-', '-']]
         : history.map((h) => {
             const { paid, remaining } = getBalanceBreakdown(h.amount, h.depositAmount);
+            const unitCell =
+              h.roomNumber === 'REST'
+                ? 'Resto'
+                : h.roomNumber === 'PISC'
+                ? 'Pisc.'
+                : h.roomNumber === 'ESP'
+                ? 'Espace'
+                : h.roomNumber === 'EVT'
+                ? 'Even.'
+                : h.roomNumber;
             return [
               cleanPdfText(h.receiptNumber || '-'),
-              cleanPdfText(h.roomNumber),
+              cleanPdfText(unitCell),
               cleanPdfText(h.guestName),
               cleanPdfText(h.durationLabel),
               cleanPdfText(formatPaymentLabel(h.paymentMethod, h.paymentDetail)),
@@ -265,7 +275,7 @@ export function exportActivityPdf(params: {
     alternateRowStyles: { fillColor: [249, 250, 251] },
     columnStyles: {
       0: { cellWidth: 22 },
-      1: { cellWidth: 11 },
+      1: { cellWidth: 14 },
       5: { halign: 'right' },
       6: { halign: 'right' },
       7: { halign: 'right', fontStyle: 'bold' },
@@ -420,16 +430,26 @@ export function exportCashRegisterPdf(params: {
   autoTable(doc, {
     startY: y,
     margin: { left: 14, right: 14 },
-    head: [['Heure', 'Recu', 'Ch.', 'Client', 'Mode', 'Ref.', 'Encaisse', 'Reste']],
+    head: [['Heure', 'Recu', 'Unite', 'Client', 'Mode', 'Ref.', 'Encaisse', 'Reste']],
     body:
       sales.length === 0
         ? [['-', '-', '-', 'Aucun encaissement', '-', '-', '-', '-']]
         : sales.map((h) => {
             const { paid, remaining } = getBalanceBreakdown(h.amount, h.depositAmount);
+            const unitCell =
+              h.roomNumber === 'REST'
+                ? 'Resto'
+                : h.roomNumber === 'PISC'
+                ? 'Pisc.'
+                : h.roomNumber === 'ESP'
+                ? 'Espace'
+                : h.roomNumber === 'EVT'
+                ? 'Even.'
+                : h.roomNumber;
             return [
               cleanPdfText(formatTimeShort(h.endedAt)),
               cleanPdfText(h.receiptNumber || '-'),
-              cleanPdfText(h.roomNumber),
+              cleanPdfText(unitCell),
               cleanPdfText(h.guestName),
               cleanPdfText(formatPaymentLabel(h.paymentMethod, h.paymentDetail)),
               cleanPdfText(h.paymentRef || '-'),
@@ -443,7 +463,7 @@ export function exportCashRegisterPdf(params: {
     columnStyles: {
       0: { cellWidth: 13 },
       1: { cellWidth: 20 },
-      2: { cellWidth: 10 },
+      2: { cellWidth: 14 },
       6: { halign: 'right', fontStyle: 'bold' },
       7: { halign: 'right' },
     },

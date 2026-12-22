@@ -222,12 +222,13 @@ export function UnitQrCodesModal({
   return createPortal(
     <div
       id="printable-qr-sheet-portal"
-      className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-[#111827]/55 backdrop-blur-xs p-0 sm:p-4"
+      className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-[#111827]/55 backdrop-blur-xs p-0 sm:p-4 backdrop-enter"
       role="dialog"
       aria-modal="true"
       aria-label="QR Codes des chambres et appartements"
     >
-      <div className="w-full max-w-5xl bg-[#F6F7F9] border border-[#E5E7EB] rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[94dvh] flex flex-col overflow-hidden">
+      <div className="w-full max-w-5xl bg-[#F6F7F9] border border-[#E5E7EB] rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[94dvh] flex flex-col overflow-hidden pb-safe-modal sm:pb-0 sheet-enter">
+        <div className="no-print w-10 h-1 rounded-full bg-[#CBD5E1] mx-auto mt-2.5 shrink-0 sm:hidden" aria-hidden="true" />
         {/* Header */}
         <div className="no-print shrink-0 bg-white border-b border-[#E5E7EB] px-4 py-3 flex items-center justify-between gap-2">
           <div className="min-w-0">
@@ -349,9 +350,9 @@ export function UnitQrCodesModal({
           <div className="no-print flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               {([
-                { id: 'all', label: `Tous (${rooms.length})` },
-                { id: 'chambres', label: `Chambres (${roomsCount})` },
-                { id: 'appartements', label: `Appart. (${aptCount})` },
+                { id: 'all', label: `Tous (${rooms.length})`, activeCls: 'bg-[#111827] border-[#111827] text-white' },
+                { id: 'chambres', label: `Chambres (${roomsCount})`, activeCls: 'bg-[#2563EB] border-[#2563EB] text-white' },
+                { id: 'appartements', label: `Appart. (${aptCount})`, activeCls: 'bg-[#16A34A] border-[#16A34A] text-white' },
               ] as const).map((f) => (
                 <button
                   key={f.id}
@@ -359,7 +360,7 @@ export function UnitQrCodesModal({
                   onClick={() => setFilter(f.id)}
                   className={`h-9 px-3 rounded-xl border text-xs font-semibold whitespace-nowrap ${
                     filter === f.id
-                      ? 'bg-[#111827] border-[#111827] text-white'
+                      ? f.activeCls
                       : 'bg-white border-[#E5E7EB] text-[#374151] hover:bg-[#F9FAFB]'
                   }`}
                 >

@@ -50,6 +50,7 @@ export function CheckInDialog({
   pricingRules,
   fneSettings,
   preselectedRoomId,
+  unitTypeFilter,
   onClose,
   onConfirm,
 }: {
@@ -60,6 +61,7 @@ export function CheckInDialog({
   pricingRules?: PricingRules;
   fneSettings?: FneSettings;
   preselectedRoomId: string | null;
+  unitTypeFilter?: 'chambre' | 'appartement';
   onClose: () => void;
   onConfirm: (payload: {
     room: SimpleRoom;
@@ -79,7 +81,14 @@ export function CheckInDialog({
     openReceiptAfter: boolean;
   }) => void;
 }) {
-  const freeRooms = rooms.filter((r) => r.status === 'libre');
+  const scopedRooms = unitTypeFilter
+    ? rooms.filter((r) =>
+        unitTypeFilter === 'appartement'
+          ? r.unitType === 'appartement'
+          : r.unitType !== 'appartement'
+      )
+    : rooms;
+  const freeRooms = scopedRooms.filter((r) => r.status === 'libre');
   const [roomId, setRoomId] = useState('');
   const [presetId, setPresetId] = useState('2h');
   const [customHours, setCustomHours] = useState('1');
@@ -102,7 +111,7 @@ export function CheckInDialog({
   useEffect(() => {
     if (!open) return;
     const defaultRoom =
-      freeRooms.find((r) => r.id === preselectedRoomId) || freeRooms[0] || rooms[0];
+      freeRooms.find((r) => r.id === preselectedRoomId) || freeRooms[0] || scopedRooms[0];
     setRoomId(defaultRoom?.id || '');
     setPresetId('2h');
     setCustomHours('1');
@@ -212,16 +221,21 @@ export function CheckInDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#111827]/45 backdrop-blur-xs p-0 sm:p-4 no-print"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#111827]/45 backdrop-blur-xs p-0 sm:p-4 no-print backdrop-enter"
       role="dialog"
       aria-modal="true"
     >
-      <div className="w-full max-w-md bg-white border border-[#E5E7EB] rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col">
+      <div className="w-full max-w-md bg-white border border-[#E5E7EB] rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col pb-safe-modal sm:pb-0 sheet-enter">
+        <div className="w-10 h-1 rounded-full bg-[#D1D5DB] mx-auto mt-2.5 mb-0.5 shrink-0 sm:hidden" aria-hidden="true" />
         {/* Sticky modal header */}
         <div className="shrink-0 flex items-center justify-between gap-3 px-4 py-3 border-b border-[#E5E7EB] bg-white">
           <div className="min-w-0">
             <h2 className="font-display text-lg font-semibold text-[#111827] tracking-tight leading-tight">
-              Nouvelle entrée
+              {unitTypeFilter === 'appartement'
+                ? 'Entrée appartement'
+                : unitTypeFilter === 'chambre'
+                ? 'Entrée chambre'
+                : 'Nouvelle entrée'}
             </h2>
             {selectedRoom && (
               <p className="text-xs text-[#6B7280] mt-0.5 tabular-nums truncate">
@@ -242,7 +256,9 @@ export function CheckInDialog({
         {freeRooms.length === 0 ? (
           <div className="p-8 text-center space-y-4">
             <p className="text-sm text-[#4B5563]">
-              Toutes les chambres sont actuellement occupées, en ménage ou hors service.
+              {unitTypeFilter === 'appartement'
+                ? 'Tous les appartements sont actuellement occupés, en ménage ou hors service.'
+                : 'Toutes les chambres sont actuellement occupées, en ménage ou hors service.'}
             </p>
             <button
               type="button"

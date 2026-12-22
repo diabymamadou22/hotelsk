@@ -26,6 +26,7 @@ import {
   StayConsumption,
   buildWhatsAppHref,
   computeFneTaxBreakdown,
+  formatEntryUnitLabel,
   formatPaymentLabel,
   getBalanceBreakdown,
   sumConsumptions,
@@ -260,14 +261,15 @@ export function SimpleReceiptModal({
   return createPortal(
     <div
       id="printable-receipt-portal"
-      className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-[#0B0D11]/75 backdrop-blur-sm p-0 sm:p-4"
+      className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-[#0B0D11]/75 backdrop-blur-sm p-0 sm:p-4 backdrop-enter"
       role="dialog"
       aria-modal="true"
       aria-label="Reçu client"
     >
-      <div className="w-full max-w-[410px] bg-[#14171E] sm:border border-white/10 rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[94dvh] pb-safe-modal">
+      <div className="w-full max-w-[410px] bg-[#14171E] sm:border border-white/10 rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[94dvh] pb-safe-modal sm:pb-0 sheet-enter">
+        <div className="w-10 h-1 rounded-full bg-white/25 mx-auto mt-2.5 shrink-0 sm:hidden no-print" aria-hidden="true" />
         {/* Modal Header (no-print) */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10 no-print">
+        <div className="shrink-0 flex items-center justify-between px-5 py-3 border-b border-white/10 no-print">
           <div>
             <h2 className="font-display text-base font-semibold text-[#F8F6F1]">
               {fneActive ? 'Facture normalisée (FNE)' : 'Reçu client'}
@@ -331,7 +333,15 @@ export function SimpleReceiptModal({
               <div className="flex items-start justify-between gap-2 text-xs">
                 <div>
                   <p className="font-semibold text-[#0B0D11]">
-                    {fneActive ? 'Facture FNE' : 'Reçu de séjour'}
+                    {fneActive
+                      ? 'Facture FNE'
+                      : receipt.roomNumber === 'REST'
+                      ? 'Ticket restaurant'
+                      : receipt.roomNumber === 'EVT'
+                      ? 'Reçu événement'
+                      : receipt.roomNumber === 'PISC' || receipt.roomNumber === 'ESP'
+                      ? 'Reçu piscine & espace'
+                      : 'Reçu de séjour'}
                   </p>
                   <p className="text-[11px] text-[#6B7280] print:text-black tabular-nums">
                     {formatDateTime(receipt.startedAt)}
@@ -351,28 +361,37 @@ export function SimpleReceiptModal({
               <div className="rounded-xl bg-[#FAF8F4] border border-[#E8DFCE] p-3.5 print:bg-white print:border-y print:border-x-0 print:border-dashed print:border-black print:rounded-none space-y-2.5">
                 <div className="flex items-baseline justify-between gap-2">
                   <p className="font-display text-base font-bold text-[#0B0D11] truncate">
-                    Ch. {receipt.roomNumber} · {receipt.roomName}
+                    {receipt.roomNumber === 'REST' ||
+                    receipt.roomNumber === 'PISC' ||
+                    receipt.roomNumber === 'ESP' ||
+                    receipt.roomNumber === 'EVT'
+                      ? formatEntryUnitLabel(receipt.roomNumber, receipt.roomName)
+                      : `Ch. ${receipt.roomNumber} · ${receipt.roomName}`}
                   </p>
                   <span className="text-xs font-semibold text-[#8B6A33] print:text-black whitespace-nowrap shrink-0 tabular-nums">
                     {receipt.durationLabel}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#EAE2D3] print:border-dashed print:border-black tabular-nums">
-                  <div>
-                    <p className="text-[10px] text-[#6B7280] print:text-black">Entrée</p>
-                    <p className="font-mono text-sm font-bold text-[#0B0D11]">
-                      {formatTimeShort(receipt.startedAt)}
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-[10px] text-[#6B7280] print:text-black">
-                      {receipt.statusLabel === 'Terminé' ? 'Sortie' : 'Sortie prévue'}
-                    </p>
-                    <p className="font-mono text-sm font-bold text-[#0B0D11]">
-                      {formatTimeShort(receipt.endedAt)}
-                    </p>
-                  </div>
-                </div>
+                {receipt.roomNumber !== 'REST' &&
+                  receipt.roomNumber !== 'PISC' &&
+                  receipt.roomNumber !== 'ESP' && (
+                    <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#EAE2D3] print:border-dashed print:border-black tabular-nums">
+                      <div>
+                        <p className="text-[10px] text-[#6B7280] print:text-black">Entrée</p>
+                        <p className="font-mono text-sm font-bold text-[#0B0D11]">
+                          {formatTimeShort(receipt.startedAt)}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-[10px] text-[#6B7280] print:text-black">
+                          {receipt.statusLabel === 'Terminé' ? 'Sortie' : 'Sortie prévue'}
+                        </p>
+                        <p className="font-mono text-sm font-bold text-[#0B0D11]">
+                          {formatTimeShort(receipt.endedAt)}
+                        </p>
+                      </div>
+                    </div>
+                  )}
               </div>
 
               {/* Guest & payment metadata */}
@@ -419,10 +438,12 @@ export function SimpleReceiptModal({
               <div className="space-y-1.5 text-xs tabular-nums">
                 {receipt.extras && receipt.extras.length > 0 && (
                   <>
-                    <div className="flex justify-between gap-2 text-[#374151] print:text-black">
-                      <span>Séjour ({receipt.durationLabel})</span>
-                      <span className="font-mono font-medium">{formatFCFA(roomSubtotal)}</span>
-                    </div>
+                    {receipt.roomNumber !== 'REST' && (
+                      <div className="flex justify-between gap-2 text-[#374151] print:text-black">
+                        <span>Séjour ({receipt.durationLabel})</span>
+                        <span className="font-mono font-medium">{formatFCFA(roomSubtotal)}</span>
+                      </div>
+                    )}
                     {receipt.extras.map((ex) => (
                       <div key={ex.id} className="flex justify-between gap-2 text-[#374151] print:text-black">
                         <span className="truncate">
@@ -555,21 +576,34 @@ export function SimpleReceiptModal({
             <button
               type="button"
               onClick={handlePrint}
-              className="h-11 rounded-xl bg-[#E3C58E] text-[#0B0D11] text-xs sm:text-sm font-bold hover:bg-[#ECD3A3] active:scale-[0.99] inline-flex items-center justify-center gap-1.5 transition-all"
+              className="h-12 sm:h-11 rounded-xl bg-[#E3C58E] text-[#0B0D11] text-xs sm:text-sm font-bold hover:bg-[#ECD3A3] tap-press inline-flex items-center justify-center gap-1.5"
             >
               <Printer className="w-4 h-4 shrink-0" />
               <span>Imprimer 80mm</span>
             </button>
+            <a
+              href={
+                hasPhone && receipt.guestPhone
+                  ? buildWhatsAppHref(receipt.guestPhone, waText)
+                  : `https://wa.me/?text=${encodeURIComponent(waText)}`
+              }
+              target="_blank"
+              rel="noopener noreferrer"
+              className="h-12 sm:h-11 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs sm:text-sm font-bold tap-press inline-flex items-center justify-center gap-1.5"
+            >
+              <MessageCircle className="w-4 h-4 shrink-0" />
+              <span>WhatsApp</span>
+            </a>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
             <button
               type="button"
               onClick={handleDownloadPdf80}
-              className="h-11 rounded-xl border border-[#E3C58E]/40 bg-[#E3C58E]/10 hover:bg-[#E3C58E]/20 text-xs sm:text-sm font-semibold text-[#F5DEB3] inline-flex items-center justify-center gap-1.5 transition-colors"
+              className="h-10 rounded-xl border border-[#E3C58E]/40 bg-[#E3C58E]/10 hover:bg-[#E3C58E]/20 text-[11px] sm:text-xs font-semibold text-[#F5DEB3] inline-flex items-center justify-center gap-1.5 transition-colors"
             >
-              <FileDown className="w-4 h-4 shrink-0" />
+              <FileDown className="w-3.5 h-3.5 shrink-0" />
               <span>PDF 80mm</span>
             </button>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={handleUsbPrint}
@@ -579,18 +613,22 @@ export function SimpleReceiptModal({
                   ? 'Envoi direct ESC/POS vers Xprinter K200 en USB'
                   : 'Disponible sur Chrome / Edge en HTTPS'
               }
-              className="h-10 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-semibold text-[#F8F6F1] inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+              className="h-10 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-[11px] sm:text-xs font-semibold text-[#F8F6F1] inline-flex items-center justify-center gap-1 transition-colors disabled:opacity-60 whitespace-nowrap"
             >
-              <Usb className="w-3.5 h-3.5 text-[#D6B478]" />
-              <span>{usbPrinting ? 'Connexion…' : 'USB Xprinter'}</span>
+              <Usb className="w-3.5 h-3.5 text-[#D6B478] shrink-0" />
+              <span>{usbPrinting ? 'Envoi…' : 'USB K200'}</span>
             </button>
             <button
               type="button"
-              onClick={() => setShowPrinterHelp((v) => !v)}
-              className="h-10 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-[#D6CFC2] inline-flex items-center justify-center gap-1.5 transition-colors"
+              onClick={handleCopy}
+              className="h-10 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-[11px] sm:text-xs font-semibold text-[#F8F6F1] inline-flex items-center justify-center gap-1 transition-colors"
             >
-              <HelpCircle className="w-3.5 h-3.5 text-[#D6B478]" />
-              <span>Aide Xprinter</span>
+              {copied ? (
+                <Check className="w-3.5 h-3.5 text-[#86EFAC] shrink-0" />
+              ) : (
+                <Copy className="w-3.5 h-3.5 text-[#D6B478] shrink-0" />
+              )}
+              <span>{copied ? 'Copié' : 'Copier'}</span>
             </button>
           </div>
           {showPrinterHelp && (
@@ -609,36 +647,20 @@ export function SimpleReceiptModal({
                   Ouvrez l’application directement dans <strong>Google Chrome</strong> ou <strong>Microsoft Edge</strong> (hors fenêtre intégrée) pour afficher toutes les imprimantes installées.
                 </li>
                 <li>
-                  Le bouton <strong>USB Xprinter</strong> fonctionne sans pilote si Windows n’a pas encore verrouillé le port USB.
+                  Le bouton <strong>USB K200</strong> fonctionne sans pilote si Windows n’a pas encore verrouillé le port USB.
                 </li>
               </ol>
             </div>
           )}
           <div className="grid grid-cols-2 gap-2">
-            {hasPhone && receipt.guestPhone ? (
-              <a
-                href={buildWhatsAppHref(receipt.guestPhone, waText)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="h-10 rounded-xl border border-[#22C55E]/35 bg-[#16A34A]/15 hover:bg-[#16A34A]/25 text-xs font-semibold text-[#86EFAC] inline-flex items-center justify-center gap-1.5 transition-colors"
-              >
-                <MessageCircle className="w-4 h-4" />
-                <span>WhatsApp</span>
-              </a>
-            ) : (
-              <button
-                type="button"
-                onClick={handleCopy}
-                className="h-10 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-semibold text-[#F8F6F1] inline-flex items-center justify-center gap-1.5 transition-colors"
-              >
-                {copied ? (
-                  <Check className="w-4 h-4 text-[#86EFAC]" />
-                ) : (
-                  <Copy className="w-4 h-4 text-[#D6B478]" />
-                )}
-                <span>{copied ? 'Copié' : 'Copier'}</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setShowPrinterHelp((v) => !v)}
+              className="h-10 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-[#D6CFC2] inline-flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <HelpCircle className="w-3.5 h-3.5 text-[#D6B478]" />
+              <span>Aide Xprinter</span>
+            </button>
             <button
               type="button"
               onClick={onClose}

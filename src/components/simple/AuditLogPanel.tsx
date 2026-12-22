@@ -61,7 +61,7 @@ export function AuditLogPanel({
 
       {/* Filter & search bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-        <div className="flex items-center gap-1 overflow-x-auto max-w-full pb-0.5">
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full pb-0.5">
           {(Object.keys(CATEGORY_LABELS) as Array<'all' | AuditLogCategory>).map((cat) => (
             <button
               key={cat}

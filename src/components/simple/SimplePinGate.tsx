@@ -3,7 +3,7 @@ import { Delete, Lock } from 'lucide-react';
 import { unlockAudio } from '../../lib/alarmSound';
 import { hashPin, verifyPinWithRole } from '../../lib/pinAuth';
 import { BRAND_IMAGES } from '../../lib/seedData';
-import { StaffMember, StaffRole } from '../../lib/simpleStore';
+import { StaffMember, StaffRole, StaffServiceScope } from '../../lib/simpleStore';
 
 const MAX_PIN = 8;
 
@@ -11,6 +11,7 @@ export interface ActiveStaffSession {
   id: string;
   name: string;
   role: StaffRole;
+  allowedServices?: StaffServiceScope[];
 }
 
 export function SimplePinGate({
@@ -35,7 +36,14 @@ export function SimplePinGate({
         const candidateHash = await hashPin(candidate);
         const member = activeStaff.find((m) => m.pinHash === candidateHash);
         if (member) {
-          return { id: member.id, name: member.name, role: member.role };
+          return {
+            id: member.id,
+            name: member.name,
+            role: member.role,
+            ...(member.allowedServices && member.allowedServices.length > 0
+              ? { allowedServices: member.allowedServices }
+              : {}),
+          };
         }
       }
       const matchedRole = await verifyPinWithRole(candidate);
@@ -169,7 +177,7 @@ export function SimplePinGate({
       </div>
 
       {/* Right obsidian & champagne keypad panel */}
-      <div className="lg:col-span-5 flex flex-col justify-between px-4 sm:px-8 py-5 sm:py-8 pt-safe pb-safe px-safe bg-[#10131A] lg:border-l border-white/10">
+      <div className="lg:col-span-5 flex flex-col justify-between px-4 sm:px-8 py-4 sm:py-8 pt-safe pb-safe px-safe bg-[#10131A] lg:border-l border-white/10 min-h-[100dvh] lg:min-h-0">
         <div className="flex items-center gap-2.5">
           <div className="w-9 h-9 rounded-full p-0.5 border border-[#D6B478]/40 bg-[#14171E] shrink-0">
             <img
@@ -183,19 +191,19 @@ export function SimplePinGate({
           </span>
         </div>
 
-        <div className="w-full max-w-xs mx-auto my-3 sm:my-6 space-y-4">
+        <div className="w-full max-w-[304px] mx-auto my-2 sm:my-6 space-y-3.5 sm:space-y-4 view-enter">
           <h2 className="font-display text-2xl font-semibold text-[#F8F6F1] tracking-tight text-center">
             Code PIN
           </h2>
 
-          <div className="bg-[#181C25] border border-white/10 rounded-2xl py-4 px-3 flex flex-col items-center gap-2">
+          <div className="bg-[#181C25] border border-white/10 rounded-2xl py-3.5 sm:py-4 px-3 flex flex-col items-center gap-1.5">
             <div className="flex items-center gap-3 min-h-[20px]" aria-label="Chiffres saisis">
               {Array.from({ length: Math.max(5, pin.length) }).map((_, idx) => (
                 <span
                   key={idx}
                   className={`w-3.5 h-3.5 rounded-full border-2 transition-all duration-150 ${
                     idx < pin.length
-                      ? 'bg-[#E3C58E] border-[#E3C58E] scale-105'
+                      ? 'bg-[#E3C58E] border-[#E3C58E] scale-110'
                       : 'bg-transparent border-white/25'
                   }`}
                 />
@@ -206,13 +214,13 @@ export function SimplePinGate({
             </p>
           </div>
 
-          <div className="grid grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
             {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
               <button
                 key={d}
                 type="button"
                 onClick={() => pushDigit(d)}
-                className="h-14 rounded-2xl bg-[#181C25] border border-white/10 text-xl font-mono font-semibold text-[#F8F6F1] hover:bg-[#212734] hover:border-[#D6B478]/40 active:scale-[0.97] transition-all tabular-nums"
+                className="h-[58px] sm:h-[60px] rounded-2xl bg-[#181C25] border border-white/10 text-2xl font-mono font-semibold text-[#F8F6F1] hover:bg-[#212734] active:bg-[#2A3142] hover:border-[#D6B478]/40 active:scale-[0.94] transition-transform duration-100 tabular-nums"
               >
                 {d}
               </button>
@@ -220,14 +228,14 @@ export function SimplePinGate({
             <button
               type="button"
               onClick={clearPin}
-              className="h-14 rounded-2xl bg-white/[0.04] border border-white/10 text-xs font-medium text-[#B8AEA0] hover:text-[#F8F6F1] hover:bg-white/10 active:scale-[0.97] transition-all"
+              className="h-[58px] sm:h-[60px] rounded-2xl bg-white/[0.04] border border-white/10 text-xs font-medium text-[#B8AEA0] hover:text-[#F8F6F1] hover:bg-white/10 active:scale-[0.94] transition-transform duration-100"
             >
               Effacer
             </button>
             <button
               type="button"
               onClick={() => pushDigit('0')}
-              className="h-14 rounded-2xl bg-[#181C25] border border-white/10 text-xl font-mono font-semibold text-[#F8F6F1] hover:bg-[#212734] hover:border-[#D6B478]/40 active:scale-[0.97] transition-all tabular-nums"
+              className="h-[58px] sm:h-[60px] rounded-2xl bg-[#181C25] border border-white/10 text-2xl font-mono font-semibold text-[#F8F6F1] hover:bg-[#212734] active:bg-[#2A3142] hover:border-[#D6B478]/40 active:scale-[0.94] transition-transform duration-100 tabular-nums"
             >
               0
             </button>
@@ -235,7 +243,7 @@ export function SimplePinGate({
               type="button"
               onClick={popDigit}
               aria-label="Effacer le dernier chiffre"
-              className="h-14 rounded-2xl bg-white/[0.04] border border-white/10 text-[#B8AEA0] hover:text-[#F8F6F1] hover:bg-white/10 flex items-center justify-center active:scale-[0.97] transition-all"
+              className="h-[58px] sm:h-[60px] rounded-2xl bg-white/[0.04] border border-white/10 text-[#B8AEA0] hover:text-[#F8F6F1] hover:bg-white/10 flex items-center justify-center active:scale-[0.94] transition-transform duration-100"
             >
               <Delete className="w-5 h-5" />
             </button>
@@ -245,7 +253,7 @@ export function SimplePinGate({
             type="button"
             onClick={submitPin}
             disabled={checking || pin.length < 4}
-            className="w-full h-12 rounded-2xl bg-[#E3C58E] text-[#0B0D11] text-sm font-bold inline-flex items-center justify-center gap-2 hover:bg-[#ECD3A3] disabled:opacity-40 disabled:pointer-events-none active:scale-[0.99] transition-all"
+            className="w-full h-12 rounded-2xl bg-[#E3C58E] text-[#0B0D11] text-sm font-bold inline-flex items-center justify-center gap-2 hover:bg-[#ECD3A3] disabled:opacity-40 disabled:pointer-events-none active:scale-[0.97] transition-transform duration-100"
           >
             <Lock className="w-4 h-4" />
             <span>{checking ? 'Vérification…' : 'Valider'}</span>

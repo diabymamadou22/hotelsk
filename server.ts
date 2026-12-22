@@ -314,6 +314,25 @@ async function startServer() {
       },
       appType: 'spa',
     });
+    // Vite 8 still injects /@vite/client and attempts a WebSocket connection on port 24678
+    // even when hmr: false & ws: false. Serve the transformed client with a no-op connect
+    // so CSS (updateStyle/removeStyle) and modules work with zero WebSocket errors.
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result?.code) {
+          next();
+          return;
+        }
+        const patched = result.code
+          .replace('async connect(handlers) {', 'async connect() { return;')
+          .replace('wsTransport.send(data);', 'return;')
+          .replace('ws.send(JSON.stringify(data));', 'ws?.send(JSON.stringify(data));');
+        res.type('application/javascript').send(patched);
+      } catch {
+        next();
+      }
+    });
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');

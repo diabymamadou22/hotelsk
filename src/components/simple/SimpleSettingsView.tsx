@@ -49,11 +49,14 @@ import {
   ProductCategory,
   SimpleRoom,
   SimpleSettings,
+  STAFF_SERVICE_LABELS,
   StaffMember,
   StaffRole,
+  StaffServiceScope,
   StockProduct,
   formatFneReference,
   formatSequentialReceiptNumber,
+  isFoodProduct,
 } from '../../lib/simpleStore';
 import { InstallAppSettingsCard } from './InstallAppBanner';
 
@@ -181,6 +184,7 @@ export function SimpleSettingsView({
   const [staffName, setStaffName] = useState('');
   const [staffRole, setStaffRole] = useState<StaffRole>('reception');
   const [staffPin, setStaffPin] = useState('');
+  const [staffServices, setStaffServices] = useState<StaffServiceScope[]>([]);
   const [staffErr, setStaffErr] = useState<string | null>(null);
 
   // Stock & Minibar product form
@@ -255,10 +259,22 @@ export function SimpleSettingsView({
       role: staffRole,
       pinHash,
       active: true,
+      ...(staffRole === 'reception' && staffServices.length > 0
+        ? { allowedServices: staffServices }
+        : {}),
     });
     setStaffName('');
     setStaffPin('');
-    onNotify(`Compte ${staffRole === 'gerant' ? 'Gérant' : 'Réception'} ajouté.`);
+    setStaffServices([]);
+    onNotify(
+      `Compte ${
+        staffRole === 'gerant'
+          ? 'Gérant'
+          : staffRole === 'menage'
+          ? 'Ménage'
+          : 'Réception'
+      } ajouté.`
+    );
   };
 
   const handleRequestNotifications = async () => {
@@ -303,7 +319,7 @@ export function SimpleSettingsView({
           Réglages
         </h1>
         <div
-          className="flex items-center gap-1.5 overflow-x-auto pb-0.5 -mx-2.5 px-2.5 sm:mx-0 sm:px-0"
+          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 -mx-3 px-3 sm:mx-0 sm:px-0"
           role="tablist"
           aria-label="Sections des réglages"
         >
@@ -506,7 +522,8 @@ export function SimpleSettingsView({
       {settingsTab === 'rooms' && (
       <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-3">
         {(() => {
-          const lowStockCount = products.filter((p) => p.active && p.stockQty <= p.minAlert).length;
+          const minibarProducts = products.filter((p) => !isFoodProduct(p));
+          const lowStockCount = minibarProducts.filter((p) => p.active && p.stockQty <= p.minAlert).length;
           const handleAddProduct = (e: React.FormEvent) => {
             e.preventDefault();
             const cleanName = prodName.trim();
@@ -532,7 +549,7 @@ export function SimpleSettingsView({
                 <div className="flex items-center gap-2">
                   <Coffee className="w-4 h-4 text-[#111827]" />
                   <h2 className="font-display text-xl font-semibold text-[#111827]">
-                    Stock &amp; Minibar ({products.length})
+                    Stock &amp; Minibar ({minibarProducts.length})
                   </h2>
                   {lowStockCount > 0 && (
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A] tabular-nums">
@@ -541,7 +558,7 @@ export function SimpleSettingsView({
                   )}
                 </div>
                 <span className="text-[11px] text-[#6B7280]">
-                  Synchronisé entre tous vos appareils
+                  Les plats se gèrent dans Restaurant &amp; Nourriture
                 </span>
               </div>
 
@@ -627,13 +644,13 @@ export function SimpleSettingsView({
                 </form>
               )}
 
-              {products.length === 0 ? (
+              {minibarProducts.length === 0 ? (
                 <p className="text-xs text-[#6B7280] py-2">
                   Aucun article enregistré. Ajoutez vos boissons, snacks ou kits ci-dessus.
                 </p>
               ) : (
                 <div className="divide-y divide-[#F1F5F9]">
-                  {products.map((p) => {
+                  {minibarProducts.map((p) => {
                     const out = p.stockQty <= 0;
                     const low = !out && p.stockQty <= p.minAlert;
                     return (
@@ -1357,6 +1374,55 @@ export function SimpleSettingsView({
           >
             Ajouter
           </button>
+          {staffRole === 'reception' && (
+            <div className="sm:col-span-12 space-y-1.5 pt-1">
+              <p className="text-[11px] font-medium text-[#374151]">
+                Services autorisés (laissez vide pour tout autoriser)
+              </p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(['rooms', 'apartments', 'pool', 'food'] as const).map((svc) => {
+                  const selected = staffServices.includes(svc);
+                  const activeCls =
+                    svc === 'rooms'
+                      ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                      : svc === 'apartments'
+                      ? 'bg-[#16A34A] border-[#16A34A] text-white'
+                      : svc === 'pool'
+                      ? 'bg-[#0891B2] border-[#0891B2] text-white'
+                      : 'bg-[#EA580C] border-[#EA580C] text-white';
+                  return (
+                    <button
+                      key={svc}
+                      type="button"
+                      onClick={() =>
+                        setStaffServices((prev) =>
+                          prev.includes(svc)
+                            ? prev.filter((item) => item !== svc)
+                            : [...prev, svc]
+                        )
+                      }
+                      className={`h-9 px-3 rounded-xl border text-xs font-semibold transition-colors tap-press ${
+                        selected
+                          ? activeCls
+                          : 'bg-white border-[#E5E7EB] text-[#4B5563] hover:text-[#111827]'
+                      }`}
+                    >
+                      {STAFF_SERVICE_LABELS[svc]}
+                    </button>
+                  );
+                })}
+                {staffServices.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setStaffServices([])}
+                    className="text-[11px] font-medium text-[#6B7280] hover:text-[#111827] px-2"
+                  >
+                    Tous les services
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </form>
         {staffErr && <p className="text-xs text-[#DC2626]">{staffErr}</p>}
 
@@ -1364,20 +1430,22 @@ export function SimpleSettingsView({
           <div className="divide-y divide-[#F1F5F9] border-t border-[#F1F5F9]">
             {staff.map((m) => (
               <div key={m.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
-                <div>
+                <div className="min-w-0">
                   <span className="font-semibold text-[#111827]">{m.name}</span>
                   <span className="ml-2 text-[#6B7280]">
                     {m.role === 'gerant'
                       ? 'Gérant (accès complet)'
                       : m.role === 'menage'
                       ? 'Ménage / Étages'
-                      : 'Réceptionniste'}
+                      : m.allowedServices && m.allowedServices.length > 0
+                      ? m.allowedServices.map((s) => STAFF_SERVICE_LABELS[s]).join(' · ')
+                      : 'Réception (tous services)'}
                   </span>
                 </div>
                 <button
                   type="button"
                   onClick={() => onDeleteStaff(m.id)}
-                  className="text-[#DC2626] hover:underline font-medium"
+                  className="text-[#DC2626] hover:underline font-medium shrink-0"
                 >
                   Retirer
                 </button>

@@ -8,9 +8,11 @@ import {
   ExpenseCategory,
   ExpenseItem,
   PaymentMethodSimple,
+  SimpleRoom,
   SimpleSettings,
   StayHistoryItem,
   buildWhatsAppHref,
+  formatEntryUnitLabel,
   formatPaymentLabel,
   getBalanceBreakdown,
   isSameLocalDay,
@@ -19,6 +21,30 @@ import { ReceiptData } from './SimpleReceiptModal';
 import { MoneyInput } from './MoneyInput';
 
 type CashRange = 'today' | 'yesterday' | '7d' | '30d' | 'all';
+type ModuleFilter = 'all' | 'chambres' | 'appartements' | 'piscine' | 'nourriture';
+
+const MODULE_LABELS: Record<ModuleFilter, string> = {
+  all: 'Tout',
+  chambres: 'Chambres',
+  appartements: 'Appart.',
+  piscine: 'Piscine & Espace',
+  nourriture: 'Nourriture',
+};
+
+const MODULE_ACTIVE_STYLES: Record<ModuleFilter, string> = {
+  all: 'bg-[#111827] border-[#111827] text-white',
+  chambres: 'bg-[#2563EB] border-[#2563EB] text-white',
+  appartements: 'bg-[#16A34A] border-[#16A34A] text-white',
+  piscine: 'bg-[#0891B2] border-[#0891B2] text-white',
+  nourriture: 'bg-[#EA580C] border-[#EA580C] text-white',
+};
+
+const MODULE_BADGE_STYLES: Record<Exclude<ModuleFilter, 'all'>, { label: string; cls: string }> = {
+  chambres: { label: 'Chambre', cls: 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]' },
+  appartements: { label: 'Appart.', cls: 'bg-[#F0FDF4] text-[#15803D] border-[#BBF7D0]' },
+  piscine: { label: 'Piscine / Espace', cls: 'bg-[#ECFEFF] text-[#0E7490] border-[#A5F3FC]' },
+  nourriture: { label: 'Restaurant', cls: 'bg-[#FFF7ED] text-[#C2410C] border-[#FED7AA]' },
+};
 
 const RANGE_LABELS: Record<CashRange, string> = {
   today: 'Aujourd’hui',
@@ -51,6 +77,7 @@ export function CashRegisterView({
   history,
   activeStays,
   expenses,
+  rooms,
   settings,
   nowMs,
   isManager,
@@ -64,6 +91,7 @@ export function CashRegisterView({
   history: StayHistoryItem[];
   activeStays: ActiveStay[];
   expenses: ExpenseItem[];
+  rooms?: SimpleRoom[];
   settings: SimpleSettings;
   nowMs: number;
   isManager: boolean;
@@ -75,6 +103,7 @@ export function CashRegisterView({
   onNotify: (msg: string, tone?: 'ok' | 'err' | 'warn') => void;
 }) {
   const [range, setRange] = useState<CashRange>('today');
+  const [moduleFilter, setModuleFilter] = useState<ModuleFilter>('all');
   const [onlyUnpaid, setOnlyUnpaid] = useState(false);
   const [showExpFormMobile, setShowExpFormMobile] = useState(false);
 
@@ -84,9 +113,59 @@ export function CashRegisterView({
   const [expAmount, setExpAmount] = useState('');
   const [expMethod, setExpMethod] = useState<PaymentMethodSimple>('Espèces');
 
-  const filteredSales = useMemo(
+  const apartmentNumbers = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of rooms || []) {
+      if (r.unitType === 'appartement') set.add(r.number);
+    }
+    return set;
+  }, [rooms]);
+
+  const classifyModule = (h: StayHistoryItem): Exclude<ModuleFilter, 'all'> => {
+    if (h.roomNumber === 'PISC' || h.roomNumber === 'ESP' || h.roomNumber === 'EVT') {
+      return 'piscine';
+    }
+    if (h.roomNumber === 'REST') return 'nourriture';
+    if (apartmentNumbers.has(h.roomNumber)) return 'appartements';
+    return 'chambres';
+  };
+
+  const rangeSales = useMemo(
     () => history.filter((h) => matchesRange(h.endedAt, range, nowMs)),
     [history, range, nowMs]
+  );
+
+  const moduleTotals = useMemo(() => {
+    const totals: Record<Exclude<ModuleFilter, 'all'>, number> = {
+      chambres: 0,
+      appartements: 0,
+      piscine: 0,
+      nourriture: 0,
+    };
+    const counts: Record<ModuleFilter, number> = {
+      all: rangeSales.length,
+      chambres: 0,
+      appartements: 0,
+      piscine: 0,
+      nourriture: 0,
+    };
+    for (const h of rangeSales) {
+      const key = classifyModule(h);
+      counts[key] += 1;
+      totals[key] += getBalanceBreakdown(h.amount, h.depositAmount).paid;
+    }
+    return { counts, totals };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rangeSales, apartmentNumbers]);
+  const moduleCounts = moduleTotals.counts;
+
+  const filteredSales = useMemo(
+    () =>
+      moduleFilter === 'all'
+        ? rangeSales
+        : rangeSales.filter((h) => classifyModule(h) === moduleFilter),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rangeSales, moduleFilter, apartmentNumbers]
   );
 
   const visibleSales = useMemo(
@@ -150,10 +229,21 @@ export function CashRegisterView({
   );
 
   const hotelDigits = (settings.hotelPhone || '').replace(/\D/g, '');
-  const periodLabel = RANGE_LABELS[range];
+  const periodLabel =
+    moduleFilter === 'all'
+      ? RANGE_LABELS[range]
+      : `${RANGE_LABELS[range]} · ${MODULE_LABELS[moduleFilter]}`;
 
   const summaryMsg = [
     `Rapport de caisse — ${settings.hotelName} (${periodLabel})`,
+    ...(moduleFilter === 'all'
+      ? [
+          `Chambres : ${formatFCFA(moduleTotals.totals.chambres)} (${moduleCounts.chambres})`,
+          `Appartements : ${formatFCFA(moduleTotals.totals.appartements)} (${moduleCounts.appartements})`,
+          `Piscine & Espace : ${formatFCFA(moduleTotals.totals.piscine)} (${moduleCounts.piscine})`,
+          `Restaurant : ${formatFCFA(moduleTotals.totals.nourriture)} (${moduleCounts.nourriture})`,
+        ]
+      : []),
     `Encaissements : ${filteredSales.length}`,
     `Espèces : ${formatFCFA(math.cashSales)}`,
     `Mobile Money : ${formatFCFA(math.mobileSales)}${
@@ -247,7 +337,7 @@ export function CashRegisterView({
       </div>
 
       {/* Period selector */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 -mx-3 px-3 sm:mx-0 sm:px-0">
         {(['today', 'yesterday', '7d', '30d', 'all'] as const).map((r) => (
           <button
             key={r}
@@ -262,6 +352,62 @@ export function CashRegisterView({
             {RANGE_LABELS[r]}
           </button>
         ))}
+      </div>
+
+      {/* Module filter strip */}
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 -mx-3 px-3 sm:mx-0 sm:px-0">
+        {(['all', 'chambres', 'appartements', 'piscine', 'nourriture'] as const).map((m) => (
+          <button
+            key={m}
+            type="button"
+            onClick={() => setModuleFilter(m)}
+            className={`h-9 sm:h-8 px-3 rounded-lg text-[11px] font-semibold whitespace-nowrap border inline-flex items-center gap-1.5 transition-colors tabular-nums tap-press ${
+              moduleFilter === m
+                ? MODULE_ACTIVE_STYLES[m]
+                : 'bg-white border-[#E5E7EB] text-[#4B5563] hover:text-[#111827]'
+            }`}
+          >
+            <span>{MODULE_LABELS[m]}</span>
+            <span className={moduleFilter === m ? 'opacity-85' : 'text-[#9CA3AF]'}>
+              {moduleCounts[m]}
+            </span>
+          </button>
+        ))}
+      </div>
+
+      {/* Bilan séparé par service (tap to filter) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+        {([
+          { id: 'chambres' as const, label: 'Chambres', bar: 'bg-[#2563EB]', activeBorder: 'border-[#2563EB] ring-1 ring-[#2563EB]/20', text: 'text-[#1D4ED8]' },
+          { id: 'appartements' as const, label: 'Appartements', bar: 'bg-[#16A34A]', activeBorder: 'border-[#16A34A] ring-1 ring-[#16A34A]/20', text: 'text-[#15803D]' },
+          { id: 'piscine' as const, label: 'Piscine & Espace', bar: 'bg-[#0891B2]', activeBorder: 'border-[#0891B2] ring-1 ring-[#0891B2]/20', text: 'text-[#0E7490]' },
+          { id: 'nourriture' as const, label: 'Restaurant', bar: 'bg-[#EA580C]', activeBorder: 'border-[#EA580C] ring-1 ring-[#EA580C]/20', text: 'text-[#C2410C]' },
+        ]).map((svc) => {
+          const isSelected = moduleFilter === svc.id;
+          return (
+            <button
+              key={svc.id}
+              type="button"
+              onClick={() => setModuleFilter((prev) => (prev === svc.id ? 'all' : svc.id))}
+              className={`relative overflow-hidden bg-white border rounded-xl px-3 py-2.5 text-left tap-press ${
+                isSelected ? svc.activeBorder : 'border-[#E5E7EB] hover:border-[#CBD5E1]'
+              }`}
+            >
+              <span className={`absolute top-0 left-0 right-0 h-0.5 ${svc.bar}`} />
+              <div className="flex items-center justify-between gap-1">
+                <span className={`text-[11px] font-semibold truncate ${svc.text}`}>
+                  {svc.label}
+                </span>
+                <span className="text-[10px] font-medium text-[#6B7280] tabular-nums shrink-0">
+                  {moduleCounts[svc.id]}
+                </span>
+              </div>
+              <p className="font-mono text-sm sm:text-base font-bold text-[#111827] mt-0.5 tabular-nums truncate">
+                {formatFCFA(moduleTotals.totals[svc.id])}
+              </p>
+            </button>
+          );
+        })}
       </div>
 
       {/* KPI Strip */}
@@ -401,6 +547,15 @@ export function CashRegisterView({
                   ? 'Aucun reste à payer sur cette période.'
                   : 'Aucun encaissement enregistré sur cette période.'}
               </p>
+              {onlyUnpaid && (
+                <button
+                  type="button"
+                  onClick={() => setOnlyUnpaid(false)}
+                  className="h-9 px-3.5 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-xs font-semibold text-[#111827] hover:bg-[#EFF1F5]"
+                >
+                  Afficher toutes les recettes
+                </button>
+              )}
               {!onlyUnpaid && range === 'today' && history.length > 0 && (
                 <button
                   type="button"
@@ -415,16 +570,25 @@ export function CashRegisterView({
             <div className="divide-y divide-[#F1F5F9] max-h-[520px] overflow-y-auto">
               {visibleSales.map((h) => {
                 const { paid, remaining } = getBalanceBreakdown(h.amount, h.depositAmount);
+                const svcKey = classifyModule(h);
+                const svcBadge = MODULE_BADGE_STYLES[svcKey];
                 return (
                   <div
                     key={h.id}
                     className="px-4 py-3 flex items-center justify-between gap-3 text-xs hover:bg-[#F9FAFB]"
                   >
                     <div className="min-w-0">
-                      <p className="font-semibold text-[#111827] truncate">
-                        Ch. {h.roomNumber} · {h.guestName}
-                      </p>
-                      <p className="text-[11px] text-[#6B7280] truncate tabular-nums">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`px-1.5 py-0.5 rounded border text-[10px] font-bold shrink-0 ${svcBadge.cls}`}
+                        >
+                          {svcBadge.label}
+                        </span>
+                        <p className="font-semibold text-[#111827] truncate">
+                          {formatEntryUnitLabel(h.roomNumber, h.roomName)} · {h.guestName}
+                        </p>
+                      </div>
+                      <p className="text-[11px] text-[#6B7280] truncate tabular-nums mt-0.5">
                         {formatEntryWhen(h.endedAt, range)} · {formatPaymentLabel(h.paymentMethod, h.paymentDetail)}
                         {h.paymentRef ? ` · Réf ${h.paymentRef}` : ''}
                       </p>
@@ -489,7 +653,7 @@ export function CashRegisterView({
         <section className="lg:col-span-2 bg-white border border-[#E5E7EB] rounded-2xl overflow-hidden">
           <div className="px-4 py-3 border-b border-[#E5E7EB] flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-[#111827]">
-              Dépenses / sorties ({filteredExpenses.length})
+              Dépenses {moduleFilter === 'all' ? '/ sorties' : 'globales'} ({filteredExpenses.length})
             </h2>
             <button
               type="button"

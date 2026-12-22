@@ -104,6 +104,17 @@ export function PoolSpaceView({
     setRateWedding(String(prices.weddingPrice));
     setRateBirthday(String(prices.birthdayPrice));
     setRateOther(String(prices.otherEventPrice));
+    setEventPrice((prev) => {
+      if (eventDeposit !== '' || eventGuest.trim() !== '') return prev;
+      return String(
+        eventKind === 'mariage'
+          ? prices.weddingPrice
+          : eventKind === 'anniversaire'
+          ? prices.birthdayPrice
+          : prices.otherEventPrice
+      );
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     prices.poolPerPerson,
     prices.spaceEntryPerPerson,

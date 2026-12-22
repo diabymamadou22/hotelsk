@@ -2,6 +2,7 @@ import jsPDF from 'jspdf';
 import { formatDateTime, formatFCFA, formatTimeShort } from './format';
 import {
   SimpleSettings,
+  formatEntryUnitLabel,
   formatPaymentLabel,
   getBalanceBreakdown,
   sumConsumptions,
@@ -126,19 +127,38 @@ export function buildEscPosReceiptBytes(
   }
   pushRawLine(SEP);
 
+  const isFood = receipt.roomNumber === 'REST';
+  const isPoolOrSpace =
+    receipt.roomNumber === 'PISC' || receipt.roomNumber === 'ESP' || receipt.roomNumber === 'EVT';
+  const docTitle = receipt.fneReference
+    ? 'FACTURE FNE'
+    : isFood
+    ? 'TICKET RESTAURANT'
+    : receipt.roomNumber === 'EVT'
+    ? 'RECU EVENEMENT'
+    : isPoolOrSpace
+    ? 'RECU PISCINE / ESPACE'
+    : 'RECU DE SEJOUR';
+  const unitHeading =
+    isFood || isPoolOrSpace
+      ? formatEntryUnitLabel(receipt.roomNumber, receipt.roomName)
+      : `Ch. ${receipt.roomNumber} - ${receipt.roomName}`;
+
   // Identity
   align(0);
   bold(true);
-  pushRawLine(padPair(receipt.fneReference ? 'FACTURE FNE' : 'RECU DE SEJOUR', receipt.receiptNumber, WIDTH));
+  pushRawLine(padPair(docTitle, receipt.receiptNumber, WIDTH));
   bold(false);
   pushText(formatDateTime(receipt.startedAt));
   pushRawLine(SEP);
 
   // Room & times
   bold(true);
-  pushRawLine(padPair(`Ch. ${receipt.roomNumber} - ${receipt.roomName}`, receipt.durationLabel, WIDTH));
+  pushRawLine(padPair(unitHeading, receipt.durationLabel, WIDTH));
   bold(false);
-  pushRawLine(padPair(`Entree : ${formatTimeShort(receipt.startedAt)}`, `Fin : ${formatTimeShort(receipt.endedAt)}`, WIDTH));
+  if (!isFood && receipt.roomNumber !== 'PISC' && receipt.roomNumber !== 'ESP') {
+    pushRawLine(padPair(`Entree : ${formatTimeShort(receipt.startedAt)}`, `Fin : ${formatTimeShort(receipt.endedAt)}`, WIDTH));
+  }
   pushRawLine(padPair('Client', receipt.guestName, WIDTH));
   if (receipt.guestPhone) pushRawLine(padPair('Telephone', receipt.guestPhone, WIDTH));
   pushRawLine(
@@ -156,7 +176,9 @@ export function buildEscPosReceiptBytes(
   const extrasTotal = sumConsumptions(receipt.extras);
   const roomSubtotal = Math.max(0, receipt.amount - extrasTotal);
   if (receipt.extras && receipt.extras.length > 0) {
-    pushRawLine(padPair(`Sejour (${receipt.durationLabel})`, thermalFCFA(roomSubtotal), WIDTH));
+    if (!isFood) {
+      pushRawLine(padPair(`Sejour (${receipt.durationLabel})`, thermalFCFA(roomSubtotal), WIDTH));
+    }
     for (const ex of receipt.extras) {
       pushRawLine(padPair(`${ex.qty}x ${ex.name}`, thermalFCFA(ex.unitPrice * ex.qty), WIDTH));
     }
@@ -410,15 +432,34 @@ export function exportReceiptPdf80mm(receipt: ReceiptData, settings: SimpleSetti
   y += 1;
   dash();
 
-  pair(receipt.fneReference ? 'Facture FNE' : 'Recu de sejour', receipt.receiptNumber, 8.8, true);
+  const isFoodPdf = receipt.roomNumber === 'REST';
+  const isPoolOrSpacePdf =
+    receipt.roomNumber === 'PISC' || receipt.roomNumber === 'ESP' || receipt.roomNumber === 'EVT';
+  const pdfDocTitle = receipt.fneReference
+    ? 'Facture FNE'
+    : isFoodPdf
+    ? 'Ticket restaurant'
+    : receipt.roomNumber === 'EVT'
+    ? 'Recu evenement'
+    : isPoolOrSpacePdf
+    ? 'Recu piscine / espace'
+    : 'Recu de sejour';
+  const pdfUnitHeading =
+    isFoodPdf || isPoolOrSpacePdf
+      ? formatEntryUnitLabel(receipt.roomNumber, receipt.roomName)
+      : `Ch. ${receipt.roomNumber} - ${receipt.roomName}`;
+
+  pair(pdfDocTitle, receipt.receiptNumber, 8.8, true);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.8);
   doc.text(thermalText(formatDateTime(receipt.startedAt)), M, y);
   y += 4.2;
   dash();
 
-  pair(`Ch. ${receipt.roomNumber} - ${receipt.roomName}`, receipt.durationLabel, 9.2, true, 5);
-  pair(`Entree : ${formatTimeShort(receipt.startedAt)}`, `Fin : ${formatTimeShort(receipt.endedAt)}`, 8.5, false);
+  pair(pdfUnitHeading, receipt.durationLabel, 9.2, true, 5);
+  if (!isFoodPdf && receipt.roomNumber !== 'PISC' && receipt.roomNumber !== 'ESP') {
+    pair(`Entree : ${formatTimeShort(receipt.startedAt)}`, `Fin : ${formatTimeShort(receipt.endedAt)}`, 8.5, false);
+  }
   y += 0.5;
   dash();
 
@@ -430,7 +471,9 @@ export function exportReceiptPdf80mm(receipt: ReceiptData, settings: SimpleSetti
   dash();
 
   if (receipt.extras && receipt.extras.length > 0) {
-    pair(`Sejour (${receipt.durationLabel})`, thermalFCFA(roomSubtotal), 8.2, false);
+    if (!isFoodPdf) {
+      pair(`Sejour (${receipt.durationLabel})`, thermalFCFA(roomSubtotal), 8.2, false);
+    }
     for (const ex of receipt.extras) {
       pair(`${ex.qty}x ${ex.name}`, thermalFCFA(ex.unitPrice * ex.qty), 8.2, false);
     }

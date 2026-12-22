@@ -19,6 +19,7 @@ import {
   SimpleSettings,
   StayHistoryItem,
   buildWhatsAppHref,
+  formatEntryUnitLabel,
   formatPaymentLabel,
   getBalanceBreakdown,
   isSameLocalDay,
@@ -72,25 +73,80 @@ export function SimpleHistoryView({
 }) {
   const [subTab, setSubTab] = useState<HistorySubTab>('passages');
   const [range, setRange] = useState<DateRange>('today');
+  const [serviceFilter, setServiceFilter] = useState<
+    'all' | 'chambres' | 'appartements' | 'piscine' | 'nourriture'
+  >('all');
   const [search, setSearch] = useState('');
   const [onlyUnpaid, setOnlyUnpaid] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [copiedSummary, setCopiedSummary] = useState(false);
+
+  const apartmentNumbers = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of rooms) {
+      if (r.unitType === 'appartement') set.add(r.number);
+    }
+    return set;
+  }, [rooms]);
+
+  const classifyService = (
+    h: StayHistoryItem
+  ): 'chambres' | 'appartements' | 'piscine' | 'nourriture' => {
+    if (h.roomNumber === 'REST') return 'nourriture';
+    if (h.roomNumber === 'PISC' || h.roomNumber === 'ESP' || h.roomNumber === 'EVT') {
+      return 'piscine';
+    }
+    if (apartmentNumbers.has(h.roomNumber)) return 'appartements';
+    return 'chambres';
+  };
+
+  const getServiceBadge = (h: StayHistoryItem) => {
+    if (h.roomNumber === 'REST') {
+      return { label: 'Restaurant', cls: 'bg-[#FFF7ED] text-[#C2410C] border-[#FED7AA]' };
+    }
+    if (h.roomNumber === 'PISC') {
+      return { label: 'Piscine', cls: 'bg-[#ECFEFF] text-[#0E7490] border-[#A5F3FC]' };
+    }
+    if (h.roomNumber === 'ESP') {
+      return { label: 'Espace', cls: 'bg-[#ECFEFF] text-[#0E7490] border-[#A5F3FC]' };
+    }
+    if (h.roomNumber === 'EVT') {
+      return { label: 'Événement', cls: 'bg-[#ECFEFF] text-[#0E7490] border-[#A5F3FC]' };
+    }
+    if (apartmentNumbers.has(h.roomNumber)) {
+      return { label: 'Appart.', cls: 'bg-[#F0FDF4] text-[#15803D] border-[#BBF7D0]' };
+    }
+    return { label: 'Chambre', cls: 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]' };
+  };
+
+  const serviceCounts = useMemo(() => {
+    const counts = { all: 0, chambres: 0, appartements: 0, piscine: 0, nourriture: 0 };
+    for (const h of history) {
+      if (!isInRange(h.endedAt, range, nowMs)) continue;
+      counts.all += 1;
+      counts[classifyService(h)] += 1;
+    }
+    return counts;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [history, range, nowMs, apartmentNumbers]);
 
   const unpaidCount = useMemo(
     () =>
       history.filter(
         (h) =>
           isInRange(h.endedAt, range, nowMs) &&
+          (serviceFilter === 'all' || classifyService(h) === serviceFilter) &&
           getBalanceBreakdown(h.amount, h.depositAmount).remaining > 0
       ).length,
-    [history, range, nowMs]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [history, range, nowMs, serviceFilter, apartmentNumbers]
   );
 
   const filteredHistory = useMemo(() => {
     const q = search.trim().toLowerCase();
     return history.filter((h) => {
       if (!isInRange(h.endedAt, range, nowMs)) return false;
+      if (serviceFilter !== 'all' && classifyService(h) !== serviceFilter) return false;
       if (onlyUnpaid && getBalanceBreakdown(h.amount, h.depositAmount).remaining <= 0) {
         return false;
       }
@@ -107,7 +163,8 @@ export function SimpleHistoryView({
         (h.cashierName || '').toLowerCase().includes(q)
       );
     });
-  }, [history, range, search, onlyUnpaid, nowMs]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [history, range, serviceFilter, search, onlyUnpaid, nowMs, apartmentNumbers]);
 
   const filteredExpenses = useMemo(
     () => expenses.filter((e) => isInRange(e.createdAt, range, nowMs)),
@@ -146,7 +203,7 @@ export function SimpleHistoryView({
     const map = new Map<string, { label: string; count: number; total: number }>();
     for (const h of filteredHistory) {
       const key = h.roomNumber;
-      const cur = map.get(key) || { label: `Ch. ${h.roomNumber}`, count: 0, total: 0 };
+      const cur = map.get(key) || { label: formatEntryUnitLabel(h.roomNumber, h.roomName), count: 0, total: 0 };
       cur.count += 1;
       cur.total += h.amount;
       map.set(key, cur);
@@ -374,7 +431,7 @@ export function SimpleHistoryView({
 
       {/* Sub-tabs: Passages / Statistiques / Journal */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 bg-[#EAECEF] rounded-xl w-fit max-w-full overflow-x-auto">
+        <div className="flex items-center gap-1 p-1 bg-[#EAECEF] rounded-xl w-fit max-w-full overflow-x-auto no-scrollbar">
           {([
             { id: 'passages', label: 'Passages' },
             { id: 'stats', label: 'Statistiques' },
@@ -397,7 +454,7 @@ export function SimpleHistoryView({
 
         {/* Date range filter */}
         {subTab === 'passages' && (
-          <div className="flex items-center gap-1 overflow-x-auto max-w-full">
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full pb-0.5">
             {([
               { id: 'today', label: 'Aujourd’hui' },
               { id: 'yesterday', label: 'Hier' },
@@ -493,6 +550,33 @@ export function SimpleHistoryView({
       {/* PASSAGES TAB */}
       {subTab === 'passages' && (
         <div className="space-y-3">
+          {/* Service filter chips */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 -mx-3 px-3 sm:mx-0 sm:px-0">
+            {([
+              { id: 'all', label: 'Tout', activeCls: 'bg-[#111827] border-[#111827] text-white' },
+              { id: 'chambres', label: 'Chambres', activeCls: 'bg-[#2563EB] border-[#2563EB] text-white' },
+              { id: 'appartements', label: 'Appart.', activeCls: 'bg-[#16A34A] border-[#16A34A] text-white' },
+              { id: 'piscine', label: 'Piscine & Espace', activeCls: 'bg-[#0891B2] border-[#0891B2] text-white' },
+              { id: 'nourriture', label: 'Nourriture', activeCls: 'bg-[#EA580C] border-[#EA580C] text-white' },
+            ] as const).map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setServiceFilter(s.id)}
+                className={`h-8 px-3 rounded-lg text-[11px] font-semibold whitespace-nowrap border inline-flex items-center gap-1.5 transition-colors tabular-nums ${
+                  serviceFilter === s.id
+                    ? s.activeCls
+                    : 'bg-white border-[#E5E7EB] text-[#4B5563] hover:text-[#111827]'
+                }`}
+              >
+                <span>{s.label}</span>
+                <span className={serviceFilter === s.id ? 'opacity-85' : 'text-[#9CA3AF]'}>
+                  {serviceCounts[s.id]}
+                </span>
+              </button>
+            ))}
+          </div>
+
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[200px]">
               <Search className="w-4 h-4 text-[#9CA3AF] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -619,8 +703,15 @@ export function SimpleHistoryView({
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
+                          <span
+                            className={`inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold mb-1 ${
+                              getServiceBadge(item).cls
+                            }`}
+                          >
+                            {getServiceBadge(item).label}
+                          </span>
                           <p className="text-sm font-bold text-[#111827] truncate">
-                            Ch. {item.roomNumber} · {item.guestName}
+                            {formatEntryUnitLabel(item.roomNumber, item.roomName)} · {item.guestName}
                           </p>
                           <p className="text-[11px] text-[#6B7280] tabular-nums mt-0.5 truncate">
                             {formatTimeShort(item.startedAt)} → {formatTimeShort(item.endedAt)} · {item.durationLabel}
@@ -711,9 +802,27 @@ export function SimpleHistoryView({
                     return (
                       <tr key={item.id} className="hover:bg-[#F9FAFB] transition-colors">
                         <td className="py-3 px-4">
-                          <div className="font-semibold text-[#111827] text-xs sm:text-sm">
-                            <span className="font-mono tabular-nums mr-1.5">{item.roomNumber}</span>
-                            <span className="text-[#6B7280] font-normal">{item.roomName}</span>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span
+                              className={`inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold shrink-0 ${
+                                getServiceBadge(item).cls
+                              }`}
+                            >
+                              {getServiceBadge(item).label}
+                            </span>
+                            <div className="font-semibold text-[#111827] text-xs sm:text-sm">
+                              {item.roomNumber === 'REST' ||
+                              item.roomNumber === 'PISC' ||
+                              item.roomNumber === 'ESP' ||
+                              item.roomNumber === 'EVT' ? (
+                                <span>{formatEntryUnitLabel(item.roomNumber, item.roomName)}</span>
+                              ) : (
+                                <>
+                                  <span className="font-mono tabular-nums mr-1.5">{item.roomNumber}</span>
+                                  <span className="text-[#6B7280] font-normal">{item.roomName}</span>
+                                </>
+                              )}
+                            </div>
                           </div>
                           <p className="font-mono text-[10px] text-[#9CA3AF]">
                             {item.receiptNumber || `REC-${item.id.slice(-4).toUpperCase()}`}
@@ -728,7 +837,12 @@ export function SimpleHistoryView({
                               <a
                                 href={buildWhatsAppHref(
                                   item.guestPhone,
-                                  `Bonjour ${item.guestName}, merci pour votre passage en Chambre ${item.roomNumber}.`
+                                  item.roomNumber === 'REST' ||
+                                    item.roomNumber === 'PISC' ||
+                                    item.roomNumber === 'ESP' ||
+                                    item.roomNumber === 'EVT'
+                                    ? `Bonjour ${item.guestName}, merci pour votre visite (${formatEntryUnitLabel(item.roomNumber, item.roomName)}).`
+                                    : `Bonjour ${item.guestName}, merci pour votre passage en Chambre ${item.roomNumber}.`
                                 )}
                                 target="_blank"
                                 rel="noopener noreferrer"

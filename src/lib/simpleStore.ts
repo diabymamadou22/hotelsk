@@ -44,12 +44,29 @@ export const MOBILE_MONEY_OPERATORS: MobileMoneyOperator[] = [
 ];
 export type FneInvoiceType = 'B2C' | 'B2B' | 'B2G' | 'B2F';
 
-export type ProductCategory = 'Boissons' | 'Alcools' | 'Snacks' | 'Hygiène' | 'Autres';
+export type ProductCategory =
+  | 'Plats'
+  | 'Grillades'
+  | 'Accompagnements'
+  | 'Boissons'
+  | 'Desserts'
+  | 'Alcools'
+  | 'Snacks'
+  | 'Hygiène'
+  | 'Autres';
 export const PRODUCT_CATEGORIES: ProductCategory[] = [
   'Boissons',
   'Alcools',
   'Snacks',
   'Hygiène',
+  'Autres',
+];
+export const FOOD_CATEGORIES: ProductCategory[] = [
+  'Plats',
+  'Grillades',
+  'Accompagnements',
+  'Boissons',
+  'Desserts',
   'Autres',
 ];
 
@@ -61,6 +78,30 @@ export interface StockProduct {
   stockQty: number;
   minAlert: number;
   active: boolean;
+  /** Optional photo reference (custom gallery ref `custom:<id>` or URL). */
+  imageUrl?: string;
+  /** Distinguishes restaurant food menu items from room minibar stock. */
+  kind?: 'minibar' | 'nourriture';
+  /** When false (default for cooked dishes), item can be sold without decrementing stock. */
+  trackStock?: boolean;
+}
+
+export function isFoodProduct(product: StockProduct): boolean {
+  if (product.kind === 'nourriture') return true;
+  return (
+    product.category === 'Plats' ||
+    product.category === 'Grillades' ||
+    product.category === 'Accompagnements' ||
+    product.category === 'Desserts'
+  );
+}
+
+export function formatEntryUnitLabel(roomNumber: string, roomName?: string): string {
+  if (roomNumber === 'REST') return roomName || 'Restaurant';
+  if (roomNumber === 'PISC') return roomName || 'Piscine';
+  if (roomNumber === 'ESP') return roomName || 'Espace';
+  if (roomNumber === 'EVT') return roomName || 'Événement';
+  return `Ch. ${roomNumber}`;
 }
 
 export interface StayConsumption {
@@ -245,12 +286,23 @@ export interface ClientProfile {
   updatedAt: string;
 }
 
+export type StaffServiceScope = 'rooms' | 'apartments' | 'pool' | 'food';
+
+export const STAFF_SERVICE_LABELS: Record<StaffServiceScope, string> = {
+  rooms: 'Chambres',
+  apartments: 'Appartements',
+  pool: 'Piscine & Espace',
+  food: 'Restaurant',
+};
+
 export interface StaffMember {
   id: string;
   name: string;
   role: StaffRole;
   pinHash: string;
   active: boolean;
+  /** Optional restriction: if non-empty, non-gerant staff only see these services. */
+  allowedServices?: StaffServiceScope[];
 }
 
 export type AuditLogCategory =

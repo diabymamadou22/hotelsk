@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
+  ArrowLeft,
+  BedDouble,
   BellOff,
   BellRing,
   Building2,
   CalendarClock,
   Check,
-  CheckCircle2,
+  ChevronRight,
   Clock,
   Cloud,
   Coffee,
+  History,
+  Home,
   Lock,
   LogOut,
   MessageCircle,
@@ -25,6 +29,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Sun,
+  UtensilsCrossed,
   Volume2,
   VolumeX,
   Wallet,
@@ -116,10 +121,12 @@ import {
   computeAdjustedRoomPrice,
   createAuditEntry,
   formatFneReference,
+  formatEntryUnitLabel,
   formatTimerHMS,
   generateGuestToken,
   generateReceiptNumber,
   getBalanceBreakdown,
+  isFoodProduct,
   isSameLocalDay,
   loadSimpleState,
   parseBackupJson,
@@ -129,6 +136,7 @@ import {
 import { exportActivityPdf } from '../../lib/pdfExport';
 import { CashRegisterView } from './CashRegisterView';
 import { CheckInDialog } from './CheckInDialog';
+import { FoodSalesView } from './FoodSalesView';
 import { InstallAppMobileBar, OfflineBadge } from './InstallAppBanner';
 import { GuestStayPage } from './GuestStayPage';
 import { MoneyInput } from './MoneyInput';
@@ -151,8 +159,16 @@ import {
   saveScanPreferences,
 } from '../../lib/unitBarcode';
 
-type ViewTab = 'rooms' | 'reservations' | 'cash' | 'history' | 'settings';
-type WorkspaceSection = 'chambres' | 'appartements' | 'piscine';
+type ViewTab =
+  | 'home'
+  | 'rooms'
+  | 'apartments'
+  | 'pool'
+  | 'food'
+  | 'reservations'
+  | 'cash'
+  | 'history'
+  | 'settings';
 type FilterMode = 'all' | 'libre' | 'occupee' | 'overdue' | 'a_nettoyer' | 'maintenance';
 
 const STAFF_SESSION_KEY = 'lecrin_staff_session_v1';
@@ -173,7 +189,18 @@ function loadStaffSession(): ActiveStaffSession {
       typeof parsed.name === 'string' &&
       (parsed.role === 'gerant' || parsed.role === 'reception' || parsed.role === 'menage')
     ) {
-      return { id: parsed.id, name: parsed.name, role: parsed.role };
+      const validServices = Array.isArray(parsed.allowedServices)
+        ? parsed.allowedServices.filter(
+            (s): s is 'rooms' | 'apartments' | 'pool' | 'food' =>
+              s === 'rooms' || s === 'apartments' || s === 'pool' || s === 'food'
+          )
+        : undefined;
+      return {
+        id: parsed.id,
+        name: parsed.name,
+        role: parsed.role,
+        ...(validServices && validServices.length > 0 ? { allowedServices: validServices } : {}),
+      };
     }
   } catch {
     // ignore storage errors
@@ -193,6 +220,7 @@ interface InlineToast {
   id: string;
   text: string;
   tone: 'ok' | 'err' | 'warn';
+  action?: { label: string; onClick: () => void };
 }
 
 const SHARED_TARGET_KEY = 'lecrin_shared_target_hotel_v1';
@@ -274,8 +302,13 @@ export function RoomBoardApp() {
   const knownPendingMembersRef = useRef<Set<string>>(new Set());
   const cloudSyncErrorShownRef = useRef(false);
   const applyingExternalStorageRef = useRef(false);
-  const [tab, setTab] = useState<ViewTab>('rooms');
-  const [workspaceSection, setWorkspaceSection] = useState<WorkspaceSection>('chambres');
+  const [tab, setTab] = useState<ViewTab>(() => {
+    const initial = loadSimpleState();
+    const isAutoUnlocked = !initial.settings.pinEnabled || getSessionPinUnlocked();
+    const sess = loadStaffSession();
+    if (isAutoUnlocked && sess.role === 'menage') return 'rooms';
+    return 'home';
+  });
   const [filter, setFilter] = useState<FilterMode>('all');
   const [roomSearch, setRoomSearch] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -318,14 +351,34 @@ export function RoomBoardApp() {
 
   const isManager = !state.settings.pinEnabled || staffSession.role === 'gerant';
   const isHousekeeping = state.settings.pinEnabled && staffSession.role === 'menage';
+  const restrictedServices =
+    !isManager &&
+    !isHousekeeping &&
+    staffSession.allowedServices &&
+    staffSession.allowedServices.length > 0
+      ? staffSession.allowedServices
+      : null;
+  const isSingleServiceStaff = Boolean(restrictedServices && restrictedServices.length === 1);
+  const canAccessService = (svc: 'rooms' | 'apartments' | 'pool' | 'food') =>
+    !restrictedServices || restrictedServices.includes(svc);
 
-  const pushToast = useCallback((text: string, tone: InlineToast['tone'] = 'ok') => {
-    const id = safeId('t');
-    setToasts((prev) => [...prev.slice(-2), { id, text, tone }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((item) => item.id !== id));
-    }, 3800);
-  }, []);
+  const pushToast = useCallback(
+    (
+      text: string,
+      tone: InlineToast['tone'] = 'ok',
+      action?: InlineToast['action']
+    ) => {
+      const id = safeId('t');
+      setToasts((prev) => [...prev.slice(-2), { id, text, tone, action }]);
+      setTimeout(
+        () => {
+          setToasts((prev) => prev.filter((item) => item.id !== id));
+        },
+        action ? 6500 : 3800
+      );
+    },
+    []
+  );
 
   // Keep live refs for debounced auto-sync and gallery sync
   useEffect(() => {
@@ -1310,32 +1363,67 @@ export function RoomBoardApp() {
   const clients = useMemo(() => buildClientDirectory(state), [state]);
 
   const sectionUnits = useMemo(() => {
-    if (workspaceSection === 'appartements') {
+    if (tab === 'apartments') {
       return state.rooms.filter((r) => r.unitType === 'appartement');
     }
     return state.rooms.filter((r) => r.unitType !== 'appartement');
-  }, [state.rooms, workspaceSection]);
+  }, [state.rooms, tab]);
 
-  const apartmentsCount = useMemo(
-    () => state.rooms.filter((r) => r.unitType === 'appartement').length,
-    [state.rooms]
-  );
-
-  const hotelRoomsCount = useMemo(
-    () => state.rooms.filter((r) => r.unitType !== 'appartement').length,
-    [state.rooms]
-  );
+  const hubStats = useMemo(() => {
+    const roomsList = state.rooms.filter((r) => r.unitType !== 'appartement');
+    const aptsList = state.rooms.filter((r) => r.unitType === 'appartement');
+    const roomIds = new Set(roomsList.map((r) => r.id));
+    const aptIds = new Set(aptsList.map((r) => r.id));
+    let poolTodayTotal = 0;
+    let poolTodayCount = 0;
+    let foodTodayTotal = 0;
+    let foodTodayCount = 0;
+    let cashTodayTotal = 0;
+    for (const h of state.history) {
+      if (!isSameLocalDay(h.endedAt, nowMs)) continue;
+      const paid = getBalanceBreakdown(h.amount, h.depositAmount).paid;
+      cashTodayTotal += paid;
+      if (h.roomNumber === 'PISC' || h.roomNumber === 'ESP' || h.roomNumber === 'EVT') {
+        poolTodayTotal += paid;
+        poolTodayCount += 1;
+      } else if (h.roomNumber === 'REST') {
+        foodTodayTotal += paid;
+        foodTodayCount += 1;
+      }
+    }
+    return {
+      roomsTotal: roomsList.length,
+      roomsFree: roomsList.filter((r) => r.status === 'libre').length,
+      roomsOccupied: state.stays.filter((s) => roomIds.has(s.roomId)).length,
+      aptsTotal: aptsList.length,
+      aptsFree: aptsList.filter((r) => r.status === 'libre').length,
+      aptsOccupied: state.stays.filter((s) => aptIds.has(s.roomId)).length,
+      poolTodayTotal,
+      poolTodayCount,
+      foodMenuCount: state.products.filter(isFoodProduct).length,
+      foodTodayTotal,
+      foodTodayCount,
+      cashTodayTotal,
+      historyCount: state.history.length,
+    };
+  }, [state.rooms, state.stays, state.history, state.products, nowMs]);
 
   const stats = useMemo(() => {
     const sectionIds = new Set(sectionUnits.map((r) => r.id));
+    const sectionNumbers = new Set(sectionUnits.map((r) => r.number));
     const free = sectionUnits.filter((r) => r.status === 'libre').length;
     const occupied = state.stays.filter((s) => sectionIds.has(s.roomId)).length;
     const overdue = overdueStays.filter((s) => sectionIds.has(s.roomId)).length;
     const cleaning = sectionUnits.filter((r) => r.status === 'a_nettoyer').length;
     const maintenance = sectionUnits.filter((r) => r.status === 'maintenance').length;
-    const todayDone = state.history.filter((h) => isSameLocalDay(h.endedAt, nowMs));
+    const todayDone = state.history.filter(
+      (h) => isSameLocalDay(h.endedAt, nowMs) && sectionNumbers.has(h.roomNumber)
+    );
     const todayCount = todayDone.length;
-    const todayRevenue = todayDone.reduce((sum, h) => sum + h.amount, 0);
+    const todayRevenue = todayDone.reduce(
+      (sum, h) => sum + getBalanceBreakdown(h.amount, h.depositAmount).paid,
+      0
+    );
     return { free, occupied, overdue, cleaning, maintenance, todayCount, todayRevenue };
   }, [sectionUnits, state.stays, state.history, overdueStays, nowMs]);
 
@@ -1532,13 +1620,24 @@ export function RoomBoardApp() {
           )
         : prev.auditLog,
     }));
-    pushToast(
-      `Chambre ${payload.room.number} lancée (${payload.durationLabel})${
-        payload.appliedPricingNote ? ` · ${payload.appliedPricingNote}` : ''
-      } · fin à ${formatTimeShort(endsAt)}.`
-    );
+    const stayUnitLabel =
+      payload.room.unitType === 'appartement'
+        ? `Appart. ${payload.room.number}`
+        : `Chambre ${payload.room.number}`;
     if (payload.openReceiptAfter) {
+      pushToast(
+        `${stayUnitLabel} lancée (${payload.durationLabel})${
+          payload.appliedPricingNote ? ` · ${payload.appliedPricingNote}` : ''
+        } · fin à ${formatTimeShort(endsAt)}.`
+      );
       setActiveReceipt(buildStayReceipt(newStay));
+    } else {
+      const receiptForToast = buildStayReceipt(newStay);
+      pushToast(
+        `${stayUnitLabel} lancée (${payload.durationLabel}) · fin à ${formatTimeShort(endsAt)}.`,
+        'ok',
+        { label: 'Reçu', onClick: () => setActiveReceipt(receiptForToast) }
+      );
     }
   };
 
@@ -1612,8 +1711,7 @@ export function RoomBoardApp() {
     const existingStay = current.stays.find((s) => s.roomId === room.id);
 
     if (existingStay) {
-      setTab('rooms');
-      setWorkspaceSection(isApt ? 'appartements' : 'chambres');
+      setTab(isApt ? 'apartments' : 'rooms');
       setActiveReceipt(buildStayReceipt(existingStay));
       pushToast(`${unitLabel} déjà occupée — reçu ouvert.`, 'warn');
       return;
@@ -1631,8 +1729,7 @@ export function RoomBoardApp() {
 
     const prefs = scanPrefsRef.current;
     if (!prefs.autoRegister) {
-      setTab('rooms');
-      setWorkspaceSection(isApt ? 'appartements' : 'chambres');
+      setTab(isApt ? 'apartments' : 'rooms');
       setPreselectedRoomId(room.id);
       setCheckInOpen(true);
       pushToast(`${unitLabel} sélectionnée — validez l’entrée.`);
@@ -1647,8 +1744,7 @@ export function RoomBoardApp() {
       rules: current.settings.pricingRules,
     });
 
-    setTab('rooms');
-    setWorkspaceSection(isApt ? 'appartements' : 'chambres');
+    setTab(isApt ? 'apartments' : 'rooms');
     playGentleReminder();
     handleCheckIn({
       room,
@@ -1691,8 +1787,9 @@ export function RoomBoardApp() {
       const gap = now - lastKeyAt;
 
       if (e.key === 'Enter' || e.key === 'Tab') {
+        const hasQrPrefix = /^(ESCH|ESCP)/i.test(buffer) || /[?&]unit=/i.test(buffer);
         const looksLikeScan = buffer.length >= 2 && gap < 120;
-        if (looksLikeScan && (!isTypingField || buffer.length >= 4)) {
+        if (looksLikeScan && (!isTypingField || hasQrPrefix)) {
           e.preventDefault();
           const scanned = buffer;
           buffer = '';
@@ -1740,7 +1837,7 @@ export function RoomBoardApp() {
     notes?: string;
     openReceiptAfter: boolean;
   }) => {
-    const seq = state.settings.nextReceiptSeq || 1;
+    const seq = Math.max(stateRef.current.settings.nextReceiptSeq || 1, state.settings.nextReceiptSeq || 1);
     const receiptNumber = generateReceiptNumber(seq);
     const nowIso = new Date().toISOString();
     const entryId = safeId('ps');
@@ -1767,7 +1864,10 @@ export function RoomBoardApp() {
     setState((prev) => ({
       ...prev,
       history: [newItem, ...prev.history],
-      settings: { ...prev.settings, nextReceiptSeq: seq + 1 },
+      settings: {
+        ...prev.settings,
+        nextReceiptSeq: Math.max(prev.settings.nextReceiptSeq || 1, seq) + 1,
+      },
       auditLog: withAudit(
         prev,
         'caisse',
@@ -1796,6 +1896,92 @@ export function RoomBoardApp() {
         paymentRef: params.paymentRef,
         cashierName: staffSession.name,
         statusLabel: rem > 0 ? 'En cours' : 'Terminé',
+      });
+    }
+  };
+
+  /** Records a Restaurant / Food sale directly into shared history & Caisse, decrementing tracked stock. */
+  const handleRecordFoodSale = (params: {
+    guestName: string;
+    guestPhone?: string;
+    items: StayConsumption[];
+    amount: number;
+    paymentMethod: PaymentMethodSimple;
+    paymentDetail?: string;
+    paymentRef?: string;
+    openReceiptAfter: boolean;
+  }) => {
+    const seq = Math.max(stateRef.current.settings.nextReceiptSeq || 1, state.settings.nextReceiptSeq || 1);
+    const receiptNumber = generateReceiptNumber(seq);
+    const nowIso = new Date().toISOString();
+    const totalQty = params.items.reduce((acc, it) => acc + it.qty, 0);
+    const durationLabel = `${totalQty} article${totalQty > 1 ? 's' : ''}`;
+    const entryId = safeId('rest');
+    const newItem = {
+      id: entryId,
+      receiptNumber,
+      roomNumber: 'REST',
+      roomName: 'Restaurant',
+      guestName: params.guestName,
+      ...(params.guestPhone ? { guestPhone: params.guestPhone } : {}),
+      durationLabel,
+      startedAt: nowIso,
+      endedAt: nowIso,
+      amount: params.amount,
+      depositAmount: params.amount,
+      paymentMethod: params.paymentMethod,
+      ...(params.paymentDetail ? { paymentDetail: params.paymentDetail } : {}),
+      ...(params.paymentRef ? { paymentRef: params.paymentRef } : {}),
+      cashierName: staffSession.name,
+      consumptions: params.items,
+      extensions: 0,
+    };
+
+    const qtyByProduct = new Map<string, number>();
+    for (const it of params.items) {
+      qtyByProduct.set(it.productId, (qtyByProduct.get(it.productId) || 0) + it.qty);
+    }
+
+    setState((prev) => ({
+      ...prev,
+      history: [newItem, ...prev.history],
+      products: prev.products.map((p) => {
+        const sold = qtyByProduct.get(p.id);
+        if (!sold || !p.trackStock) return p;
+        return { ...p, stockQty: Math.max(0, p.stockQty - sold) };
+      }),
+      settings: {
+        ...prev.settings,
+        nextReceiptSeq: Math.max(prev.settings.nextReceiptSeq || 1, seq) + 1,
+      },
+      auditLog: withAudit(
+        prev,
+        'caisse',
+        'Vente restaurant enregistrée',
+        params.guestName,
+        `${durationLabel} · ${formatFCFA(params.amount)}`
+      ),
+    }));
+
+    pushToast(`Vente restaurant encaissée · ${formatFCFA(params.amount)}.`);
+    if (params.openReceiptAfter) {
+      setActiveReceipt({
+        receiptNumber,
+        roomNumber: 'REST',
+        roomName: 'Restaurant',
+        guestName: params.guestName,
+        guestPhone: params.guestPhone,
+        durationLabel,
+        startedAt: nowIso,
+        endedAt: nowIso,
+        amount: params.amount,
+        depositAmount: params.amount,
+        paymentMethod: params.paymentMethod,
+        paymentDetail: params.paymentDetail,
+        paymentRef: params.paymentRef,
+        cashierName: staffSession.name,
+        statusLabel: 'Terminé',
+        extras: params.items,
       });
     }
   };
@@ -2029,7 +2215,39 @@ export function RoomBoardApp() {
         ...prev.history,
       ],
     }));
-    pushToast(`Chambre ${stay.roomNumber} libérée et passée en ménage.`);
+    const checkedOutRoom = state.rooms.find((r) => r.id === stay.roomId);
+    const checkedOutLabel =
+      checkedOutRoom?.unitType === 'appartement'
+        ? `Appartement ${stay.roomNumber}`
+        : `Chambre ${stay.roomNumber}`;
+    const checkoutReceipt: ReceiptData = {
+      receiptNumber: stay.receiptNumber || `REC-${stay.id.slice(-4).toUpperCase()}`,
+      roomNumber: stay.roomNumber,
+      roomName: stay.roomName,
+      guestName: stay.guestName,
+      ...(stay.guestPhone ? { guestPhone: stay.guestPhone } : {}),
+      durationLabel: stay.durationLabel,
+      startedAt: stay.startedAt,
+      endedAt: endedIso,
+      amount: stay.amount,
+      ...(stay.depositAmount !== undefined ? { depositAmount: stay.depositAmount } : {}),
+      paymentMethod: stay.paymentMethod || 'Espèces',
+      ...(stay.paymentDetail ? { paymentDetail: stay.paymentDetail } : {}),
+      ...(stay.paymentRef ? { paymentRef: stay.paymentRef } : {}),
+      ...(stay.fneReference ? { fneReference: stay.fneReference } : {}),
+      ...(stay.fneInvoiceType ? { fneInvoiceType: stay.fneInvoiceType } : {}),
+      ...(stay.clientNcc ? { clientNcc: stay.clientNcc } : {}),
+      cashierName: stay.cashierName || staffSession.name,
+      ...(stay.consumptions && stay.consumptions.length > 0
+        ? { extras: stay.consumptions }
+        : {}),
+      statusLabel: 'Terminé',
+    };
+    pushToast(
+      `${checkedOutLabel} libéré${checkedOutRoom?.unitType === 'appartement' ? '' : 'e'} et passé${checkedOutRoom?.unitType === 'appartement' ? '' : 'e'} en ménage.`,
+      'ok',
+      { label: 'Reçu', onClick: () => setActiveReceipt(checkoutReceipt) }
+    );
   };
 
   const handleSettleHistoryItem = (id: string) => {
@@ -2037,6 +2255,7 @@ export function RoomBoardApp() {
     if (!target) return;
     const { remaining } = getBalanceBreakdown(target.amount, target.depositAmount);
     if (remaining <= 0) return;
+    const unitLabel = formatEntryUnitLabel(target.roomNumber, target.roomName);
     setState((prev) => ({
       ...prev,
       history: prev.history.map((h) =>
@@ -2046,11 +2265,11 @@ export function RoomBoardApp() {
         prev,
         'caisse',
         'Solde impayé encaissé',
-        `Ch. ${target.roomNumber} · ${target.guestName}`,
+        `${unitLabel} · ${target.guestName}`,
         `${formatFCFA(remaining)} réglé (${target.receiptNumber || target.id})`
       ),
     }));
-    pushToast(`Solde de ${formatFCFA(remaining)} encaissé pour Ch. ${target.roomNumber}.`);
+    pushToast(`Solde de ${formatFCFA(remaining)} encaissé pour ${unitLabel}.`);
   };
 
   const handleAddAndSyncCustomImage = useCallback(
@@ -2119,14 +2338,15 @@ export function RoomBoardApp() {
 
   const handleAddConsumption = useCallback(
     (stay: ActiveStay, product: StockProduct) => {
-      if (product.stockQty <= 0) {
+      if (product.trackStock !== false && product.stockQty <= 0) {
         pushToast(`${product.name} est en rupture de stock.`, 'warn');
         return;
       }
       const nowIso = new Date().toISOString();
       setState((prev) => {
         const liveProduct = prev.products.find((p) => p.id === product.id);
-        if (!liveProduct || liveProduct.stockQty <= 0) return prev;
+        if (!liveProduct) return prev;
+        if (liveProduct.trackStock !== false && liveProduct.stockQty <= 0) return prev;
         const nextStays = prev.stays.map((s) => {
           if (s.id !== stay.id) return s;
           const current = s.consumptions ? [...s.consumptions] : [];
@@ -2160,7 +2380,9 @@ export function RoomBoardApp() {
           return updated;
         });
         const nextProducts = prev.products.map((p) =>
-          p.id === product.id ? { ...p, stockQty: Math.max(0, p.stockQty - 1) } : p
+          p.id === product.id && p.trackStock !== false
+            ? { ...p, stockQty: Math.max(0, p.stockQty - 1) }
+            : p
         );
         return {
           ...prev,
@@ -2191,7 +2413,7 @@ export function RoomBoardApp() {
         if (!targetStay || !item) return prev;
         if (delta > 0) {
           const prod = prev.products.find((p) => p.id === item.productId);
-          if (prod && prod.stockQty <= 0) {
+          if (prod && prod.trackStock !== false && prod.stockQty <= 0) {
             return prev;
           }
         }
@@ -2214,7 +2436,9 @@ export function RoomBoardApp() {
           ...prev,
           stays: prev.stays.map((s) => (s.id === stay.id ? updatedStay : s)),
           products: prev.products.map((p) =>
-            p.id === item.productId ? { ...p, stockQty: Math.max(0, p.stockQty - delta) } : p
+            p.id === item.productId && p.trackStock !== false
+              ? { ...p, stockQty: Math.max(0, p.stockQty - delta) }
+              : p
           ),
         };
       });
@@ -2243,7 +2467,9 @@ export function RoomBoardApp() {
           ...prev,
           stays: prev.stays.map((s) => (s.id === stay.id ? updatedStay : s)),
           products: prev.products.map((p) =>
-            p.id === item.productId ? { ...p, stockQty: p.stockQty + item.qty } : p
+            p.id === item.productId && p.trackStock !== false
+              ? { ...p, stockQty: p.stockQty + item.qty }
+              : p
           ),
         };
       });
@@ -2648,18 +2874,21 @@ export function RoomBoardApp() {
       return;
     }
     const target = state.history.find((h) => h.id === id);
+    const targetLabel = target
+      ? formatEntryUnitLabel(target.roomNumber, target.roomName)
+      : undefined;
     setState((prev) => ({
       ...prev,
       history: prev.history.filter((h) => h.id !== id),
       auditLog: withAudit(
         prev,
         'historique',
-        'Passage supprimé',
-        target ? `Ch. ${target.roomNumber} (${target.receiptNumber || ''})` : undefined,
+        'Enregistrement supprimé',
+        target ? `${targetLabel} (${target.receiptNumber || ''})` : undefined,
         target ? `${target.guestName} · ${formatFCFA(target.amount)}` : undefined
       ),
     }));
-    pushToast('Passage supprimé de l’historique.');
+    pushToast('Enregistrement supprimé de l’historique.');
   };
 
   const handleAddExpense = (item: ExpenseItem) => {
@@ -2981,13 +3210,18 @@ export function RoomBoardApp() {
           setUnlocked(true);
           if (session.role === 'menage') {
             setTab('rooms');
-            setWorkspaceSection('chambres');
             setFilter('a_nettoyer');
+          } else if (
+            session.role !== 'gerant' &&
+            session.allowedServices &&
+            session.allowedServices.length === 1
+          ) {
+            setFilter('all');
+            setRoomSearch('');
+            setTab(session.allowedServices[0]);
           } else {
             setFilter('all');
-            if (session.role === 'reception' && tab === 'settings') {
-              setTab('rooms');
-            }
+            setTab('home');
           }
         }}
       />
@@ -3008,7 +3242,15 @@ export function RoomBoardApp() {
           {/* Zone 1: Brand icon + wordmark */}
           <button
             type="button"
-            onClick={() => setTab('rooms')}
+            onClick={() =>
+              setTab(
+                isHousekeeping
+                  ? 'rooms'
+                  : isSingleServiceStaff && restrictedServices
+                  ? restrictedServices[0]
+                  : 'home'
+              )
+            }
             className="inline-flex items-center gap-2 font-display text-base sm:text-xl font-bold tracking-tight text-[#111827] whitespace-nowrap truncate min-w-0 text-left"
           >
             <img
@@ -3019,50 +3261,92 @@ export function RoomBoardApp() {
             <span className="truncate">{state.settings.hotelName}</span>
           </button>
 
-          {/* Zone 2: concise single-line text nav links (hidden for housekeeping role) */}
+          {/* Zone 2: clearly separated Services | Gestion nav links (hidden for housekeeping role) */}
           {!isHousekeeping ? (
             <nav
-              className="hidden sm:flex items-center gap-4 md:gap-5 text-sm font-medium shrink-0"
+              className="hidden md:flex items-center gap-2.5 lg:gap-3.5 text-[13px] font-medium shrink-0"
               aria-label="Navigation principale"
             >
-              {([
-                { id: 'rooms', label: 'Chambres' },
-                {
-                  id: 'reservations',
-                  label:
-                    upcomingReservations.length > 0
-                      ? `Réservations (${upcomingReservations.length})`
-                      : 'Réservations',
-                },
-                { id: 'cash', label: 'Caisse' },
-                { id: 'history', label: 'Historique' },
-                { id: 'settings', label: 'Réglages' },
-              ] as const).map((item) => {
-                const active = tab === item.id;
-              return (
+              {!isSingleServiceStaff && (
                 <button
-                  key={item.id}
                   type="button"
-                  onClick={() => setTab(item.id)}
+                  onClick={() => setTab('home')}
                   className={`relative py-1 transition-colors whitespace-nowrap shrink-0 ${
-                    active ? 'text-[#111827] font-semibold' : 'text-[#6B7280] hover:text-[#111827]'
+                    tab === 'home' ? 'text-[#111827] font-semibold' : 'text-[#6B7280] hover:text-[#111827]'
                   }`}
                 >
-                  {item.label}
-                  {active && (
+                  Accueil
+                  {tab === 'home' && (
                     <span className="absolute left-0 right-0 -bottom-[17px] h-0.5 bg-[#111827] rounded-full" />
                   )}
                 </button>
-              );
-            })}
-          </nav>
+              )}
+              {([
+                { id: 'rooms' as const, label: 'Chambres', activeText: 'text-[#1D4ED8]', bar: 'bg-[#2563EB]' },
+                { id: 'apartments' as const, label: 'Appart.', activeText: 'text-[#15803D]', bar: 'bg-[#16A34A]' },
+                { id: 'pool' as const, label: 'Piscine', activeText: 'text-[#0E7490]', bar: 'bg-[#0891B2]' },
+                { id: 'food' as const, label: 'Nourriture', activeText: 'text-[#C2410C]', bar: 'bg-[#EA580C]' },
+              ] as const)
+                .filter((item) => canAccessService(item.id))
+                .map((item) => {
+                  const active = tab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        if (item.id === 'rooms' || item.id === 'apartments') {
+                          setFilter('all');
+                          setRoomSearch('');
+                        }
+                        setTab(item.id);
+                      }}
+                      className={`relative py-1 transition-colors whitespace-nowrap shrink-0 ${
+                        active ? `${item.activeText} font-semibold` : 'text-[#6B7280] hover:text-[#111827]'
+                      }`}
+                    >
+                      {item.label}
+                      {active && (
+                        <span className={`absolute left-0 right-0 -bottom-[17px] h-0.5 ${item.bar} rounded-full`} />
+                      )}
+                    </button>
+                  );
+                })}
+              {!restrictedServices && (
+                <>
+                  <span className="h-4 w-px bg-[#E5E7EB] mx-0.5 shrink-0" aria-hidden="true" />
+                  {([
+                    { id: 'cash', label: 'Caisse' },
+                    { id: 'history', label: 'Historique' },
+                    { id: 'settings', label: 'Réglages' },
+                  ] as const).map((item) => {
+                    const active = tab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setTab(item.id)}
+                        className={`relative py-1 transition-colors whitespace-nowrap shrink-0 ${
+                          active ? 'text-[#111827] font-semibold' : 'text-[#6B7280] hover:text-[#111827]'
+                        }`}
+                      >
+                        {item.label}
+                        {active && (
+                          <span className="absolute left-0 right-0 -bottom-[17px] h-0.5 bg-[#111827] rounded-full" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+            </nav>
           ) : (
             <span className="text-xs font-semibold text-[#6B7280] whitespace-nowrap">
               Mode Ménage / Étages
             </span>
           )}
 
-          {/* Zone 3: 1 primary action */}
+          {/* Zone 3: context-aware primary action (never mixes room check-in into other services) */}
           {isHousekeeping ? (
             <button
               type="button"
@@ -3074,7 +3358,7 @@ export function RoomBoardApp() {
             >
               <span>Verrouiller</span>
             </button>
-          ) : (
+          ) : tab === 'rooms' || tab === 'apartments' ? (
             <button
               type="button"
               onClick={() => {
@@ -3082,11 +3366,38 @@ export function RoomBoardApp() {
                 setPreselectedRoomId(null);
                 setCheckInOpen(true);
               }}
-              className="h-9 px-3 sm:px-4 rounded-xl bg-[#111827] text-white text-xs sm:text-sm font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+              className={`h-9 px-3 sm:px-3.5 rounded-xl text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                tab === 'apartments'
+                  ? 'bg-[#15803D] hover:bg-[#166534]'
+                  : 'bg-[#1D4ED8] hover:bg-[#1E40AF]'
+              }`}
             >
               <Plus className="w-4 h-4 shrink-0" />
               <span className="sm:hidden">Entrée</span>
-              <span className="hidden sm:inline">Nouvelle entrée</span>
+              <span className="hidden sm:inline">
+                {tab === 'apartments' ? 'Entrée appart.' : 'Entrée chambre'}
+              </span>
+            </button>
+          ) : tab === 'home' || isSingleServiceStaff ? (
+            <button
+              type="button"
+              onClick={() => {
+                setSessionPinUnlocked(false);
+                setUnlocked(false);
+              }}
+              className="h-9 px-3 rounded-xl border border-[#E5E7EB] bg-white text-[#374151] text-xs font-semibold hover:bg-[#F3F4F6] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Lock className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Verrouiller</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setTab('home')}
+              className="h-9 px-3 rounded-xl border border-[#E5E7EB] bg-white text-[#374151] text-xs font-semibold hover:bg-[#F3F4F6] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Home className="w-3.5 h-3.5 shrink-0" />
+              <span>Accueil</span>
             </button>
           )}
         </div>
@@ -3094,7 +3405,7 @@ export function RoomBoardApp() {
 
       {/* Main Independently Scrollable App Viewport */}
       <main className="flex-1 min-h-0 overflow-y-auto app-scroll px-safe w-full print:overflow-visible print:h-auto">
-        <div className="max-w-[1440px] w-full mx-auto px-2.5 sm:px-4 py-2.5 sm:py-3.5 pb-4 sm:pb-6">
+        <div className="max-w-[1440px] w-full mx-auto px-3 sm:px-4 py-2.5 sm:py-3.5 pb-5 sm:pb-6">
           <OfflineBadge />
           <InstallAppMobileBar />
 
@@ -3260,7 +3571,11 @@ export function RoomBoardApp() {
               <button
                 type="button"
                 onClick={() => {
-                  setTab('rooms');
+                  const hasOverdueRoom = overdueStays.some((o) => {
+                    const r = state.rooms.find((rm) => rm.id === o.roomId);
+                    return r?.unitType !== 'appartement';
+                  });
+                  setTab(hasOverdueRoom ? 'rooms' : 'apartments');
                   setFilter('overdue');
                   setState((prev) => ({
                     ...prev,
@@ -3336,10 +3651,201 @@ export function RoomBoardApp() {
           </div>
         )}
 
-        {tab === 'rooms' && (
+        <div key={tab} className="view-enter">
+        {tab === 'home' && !isHousekeeping && (
+          <div className="space-y-4 sm:space-y-6">
+            <div className="flex items-end justify-between gap-2.5">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold text-[#6B7280] uppercase tracking-wider truncate">
+                  Bonjour, {staffSession.name}
+                </p>
+                <h1 className="font-display text-xl sm:text-3xl font-bold text-[#111827] tracking-tight mt-0.5 leading-tight">
+                  Choisissez un service
+                </h1>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQrModalOpen(true)}
+                className="h-11 sm:h-10 px-3 sm:px-3.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] text-xs font-semibold hover:bg-[#DBEAFE] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 tap-press"
+              >
+                <QrCode className="w-4 h-4 shrink-0" />
+                <span className="sm:hidden">QR Codes</span>
+                <span className="hidden sm:inline">QR Codes Chambres &amp; Appart.</span>
+              </button>
+            </div>
+
+            {/* Section 1: Distinct operational services (2x2 thumb-friendly grid on iPhone) */}
+            <section className="space-y-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#4B5563]">
+                Mes services (espaces séparés)
+              </p>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+                {([
+                  {
+                    id: 'rooms' as const,
+                    title: 'Chambres',
+                    desc: 'Location à l’heure & nuitée',
+                    subtitle: `${hubStats.roomsFree} libre${hubStats.roomsFree > 1 ? 's' : ''} · ${hubStats.roomsOccupied} occupée${hubStats.roomsOccupied > 1 ? 's' : ''}`,
+                    meta: `${hubStats.roomsTotal} chambre${hubStats.roomsTotal > 1 ? 's' : ''}`,
+                    icon: BedDouble,
+                    accent: 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]',
+                    topBar: 'bg-[#2563EB]',
+                    borderHover: 'hover:border-[#93C5FD]',
+                  },
+                  {
+                    id: 'apartments' as const,
+                    title: 'Appartements',
+                    desc: 'Location 2 h · 12 h · 1 jour',
+                    subtitle: `${hubStats.aptsFree} libre${hubStats.aptsFree > 1 ? 's' : ''} · ${hubStats.aptsOccupied} occupé${hubStats.aptsOccupied > 1 ? 's' : ''}`,
+                    meta: `${hubStats.aptsTotal} appart.`,
+                    icon: Building2,
+                    accent: 'bg-[#F0FDF4] text-[#15803D] border-[#BBF7D0]',
+                    topBar: 'bg-[#16A34A]',
+                    borderHover: 'hover:border-[#86EFAC]',
+                  },
+                  {
+                    id: 'pool' as const,
+                    title: 'Piscine & Espace',
+                    desc: 'Entrées / pers., mariage & anniv.',
+                    subtitle: `${hubStats.poolTodayCount} ticket${hubStats.poolTodayCount > 1 ? 's' : ''} aujourd’hui`,
+                    meta: formatFCFA(hubStats.poolTodayTotal),
+                    icon: Waves,
+                    accent: 'bg-[#ECFEFF] text-[#0E7490] border-[#A5F3FC]',
+                    topBar: 'bg-[#0891B2]',
+                    borderHover: 'hover:border-[#67E8F9]',
+                  },
+                  {
+                    id: 'food' as const,
+                    title: 'Restaurant & Nourriture',
+                    desc: 'Plats, prix & photos',
+                    subtitle: `${hubStats.foodMenuCount} plat${hubStats.foodMenuCount > 1 ? 's' : ''} · ${hubStats.foodTodayCount} vente${hubStats.foodTodayCount > 1 ? 's' : ''}`,
+                    meta: formatFCFA(hubStats.foodTodayTotal),
+                    icon: UtensilsCrossed,
+                    accent: 'bg-[#FFF7ED] text-[#C2410C] border-[#FED7AA]',
+                    topBar: 'bg-[#EA580C]',
+                    borderHover: 'hover:border-[#FDBA74]',
+                  },
+                ] as const)
+                  .filter((card) => canAccessService(card.id))
+                  .map((card) => {
+                  const Icon = card.icon;
+                  return (
+                    <button
+                      key={card.id}
+                      type="button"
+                      onClick={() => {
+                        if (card.id === 'rooms' || card.id === 'apartments') {
+                          setFilter('all');
+                          setRoomSearch('');
+                        }
+                        setTab(card.id);
+                      }}
+                      className={`group relative overflow-hidden bg-white border border-[#E5E7EB] ${card.borderHover} rounded-2xl p-3.5 sm:p-5 text-left tap-press hover:shadow-sm flex flex-col gap-2 sm:gap-3 min-h-[146px] sm:min-h-[172px]`}
+                    >
+                      <span className={`absolute top-0 left-0 right-0 h-1 ${card.topBar}`} />
+                      <div className="flex items-start justify-between gap-1.5 pt-0.5">
+                        <div
+                          className={`w-10 h-10 sm:w-12 sm:h-12 rounded-xl border inline-flex items-center justify-center shrink-0 ${card.accent}`}
+                        >
+                          <Icon className="w-5 h-5 sm:w-6 sm:h-6" />
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-[#9CA3AF] group-hover:text-[#111827] group-hover:translate-x-0.5 transition-transform mt-1 shrink-0" />
+                      </div>
+                      <div className="min-w-0">
+                        <h2 className="font-display text-[15px] sm:text-lg font-bold text-[#111827] leading-tight">
+                          {card.title}
+                        </h2>
+                        <p className="text-[11px] font-medium text-[#4B5563] mt-0.5 line-clamp-2 leading-snug">{card.desc}</p>
+                        <p className="text-[11px] sm:text-xs text-[#6B7280] mt-1 truncate">{card.subtitle}</p>
+                      </div>
+                      <p className="mt-auto font-mono text-xs sm:text-sm font-bold text-[#111827] tabular-nums truncate">
+                        {card.meta}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Section 2: Unified management & reports (hidden for service-restricted staff) */}
+            {!restrictedServices && (
+            <section className="space-y-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#6B7280]">
+                Gestion &amp; suivi (tout regroupé)
+              </p>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+                {([
+                  {
+                    id: 'reservations' as const,
+                    title: 'Réservations',
+                    subtitle: `${upcomingReservations.length} arrivée${upcomingReservations.length > 1 ? 's' : ''} prévue${upcomingReservations.length > 1 ? 's' : ''}`,
+                    meta: 'Planification & acomptes',
+                    icon: CalendarClock,
+                    accent: 'bg-[#EEF2FF] text-[#4338CA] border-[#C7D2FE]',
+                  },
+                  {
+                    id: 'cash' as const,
+                    title: 'Caisse',
+                    subtitle: 'Recettes filtrables par service',
+                    meta: formatFCFA(hubStats.cashTodayTotal),
+                    icon: Wallet,
+                    accent: 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]',
+                  },
+                  {
+                    id: 'history' as const,
+                    title: 'Historique & PDF',
+                    subtitle: `${hubStats.historyCount} enregistrement${hubStats.historyCount > 1 ? 's' : ''}`,
+                    meta: 'Reçus, stats & exports',
+                    icon: History,
+                    accent: 'bg-[#F8FAFC] text-[#334155] border-[#CBD5E1]',
+                  },
+                  ...(isManager
+                    ? [
+                        {
+                          id: 'settings' as const,
+                          title: 'Réglages',
+                          subtitle: 'Tarifs, imprimante, SMS, équipe',
+                          meta: 'Accès gérant',
+                          icon: Settings,
+                          accent: 'bg-[#F3F4F6] text-[#111827] border-[#D1D5DB]',
+                        },
+                      ]
+                    : []),
+                ]).map((card) => {
+                  const Icon = card.icon;
+                  return (
+                    <button
+                      key={card.id}
+                      type="button"
+                      onClick={() => setTab(card.id)}
+                      className="group bg-white border border-[#E5E7EB] hover:border-[#9CA3AF] rounded-2xl p-3 sm:p-4 text-left tap-press hover:shadow-xs flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3.5"
+                    >
+                      <div
+                        className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl border inline-flex items-center justify-center shrink-0 ${card.accent}`}
+                      >
+                        <Icon className="w-4 h-4 sm:w-5 sm:h-5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <h2 className="text-xs sm:text-sm font-bold text-[#111827] leading-tight truncate">
+                          {card.title}
+                        </h2>
+                        <p className="text-[10px] sm:text-[11px] text-[#6B7280] mt-0.5 truncate">{card.subtitle}</p>
+                        <p className="font-mono text-[11px] sm:text-xs font-bold text-[#111827] tabular-nums mt-0.5 truncate">
+                          {card.meta}
+                        </p>
+                      </div>
+                      <ChevronRight className="hidden sm:block w-4 h-4 text-[#9CA3AF] group-hover:text-[#111827] shrink-0" />
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+            )}
+          </div>
+        )}
+
+        {(tab === 'rooms' || tab === 'apartments') && (
           <div className="space-y-3">
-
-
             {/* Quiet 30-min reservation preparation banner */}
             {soonToPrepareReservations.length > 0 && (
               <div className="bg-[#EFF6FF] border border-[#BFDBFE] rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -3382,93 +3888,52 @@ export function RoomBoardApp() {
               </div>
             )}
 
-            {/* Workspace section switcher: Chambres | Appartements | Piscine & Espace */}
-            <div className="flex items-center gap-1 p-1 rounded-2xl bg-[#F1F5F9] border border-[#E2E8F0] overflow-x-auto">
-              <button
-                type="button"
-                onClick={() => {
-                  setWorkspaceSection('chambres');
-                  setFilter('all');
-                  setRoomSearch('');
-                }}
-                className={`flex-1 min-w-[100px] h-10 px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
-                  workspaceSection === 'chambres'
-                    ? 'bg-white text-[#111827] shadow-xs'
-                    : 'text-[#64748B] hover:text-[#111827]'
-                }`}
-              >
-                <span>Chambres</span>
-                <span className="text-[11px] opacity-70 tabular-nums">{hotelRoomsCount}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setWorkspaceSection('appartements');
-                  setFilter('all');
-                  setRoomSearch('');
-                }}
-                className={`flex-1 min-w-[116px] h-10 px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
-                  workspaceSection === 'appartements'
-                    ? 'bg-white text-[#111827] shadow-xs'
-                    : 'text-[#64748B] hover:text-[#111827]'
-                }`}
-              >
-                <Building2 className="w-3.5 h-3.5 shrink-0" />
-                <span>Appart.</span>
-                <span className="text-[11px] opacity-70 tabular-nums">{apartmentsCount}</span>
-              </button>
-              {!isHousekeeping && (
-                <button
-                  type="button"
-                  onClick={() => setWorkspaceSection('piscine')}
-                  className={`flex-1 min-w-[126px] h-10 px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
-                    workspaceSection === 'piscine'
-                      ? 'bg-white text-[#111827] shadow-xs'
-                      : 'text-[#64748B] hover:text-[#111827]'
-                  }`}
-                >
-                  <Waves className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
-                  <span>Piscine &amp; Espace</span>
-                </button>
-              )}
-            </div>
-
-            {workspaceSection === 'piscine' && !isHousekeeping ? (
-              <PoolSpaceView
-                history={state.history}
-                poolSpace={state.settings.poolSpace}
-                defaultPaymentMethod={state.settings.defaultPaymentMethod || 'Espèces'}
-                nowMs={nowMs}
-                isManager={isManager}
-                onSavePoolSpace={handleSavePoolSpace}
-                onRecordEntry={handleRecordPoolSpaceEntry}
-                onSettleHistoryItem={handleSettleHistoryItem}
-                onDeleteHistoryItem={handleDeleteHistoryItem}
-                onOpenReceipt={(r) => setActiveReceipt(r)}
-              />
-            ) : (
-              <>
-            {/* Clean compact header row — zero repeated buttons on mobile */}
+            {/* Clean compact header row */}
             <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <h1 className="font-display text-xl sm:text-2xl font-semibold text-[#111827] tracking-tight leading-none">
-                  {workspaceSection === 'appartements' ? 'Appartements' : 'Chambres'}
-                </h1>
-                {isHousekeeping ? (
-                  <p className="mt-1 text-xs text-[#6B7280]">
-                    Suivi nettoyage et disponibilité
-                  </p>
-                ) : (
+              <div className="flex items-center gap-2.5 min-w-0">
+                {!isHousekeeping && !isSingleServiceStaff && (
                   <button
                     type="button"
-                    onClick={() => setTab('cash')}
-                    className="mt-1 text-xs text-[#6B7280] hover:text-[#111827] tabular-nums inline-flex items-center gap-1.5"
+                    onClick={() => setTab('home')}
+                    aria-label="Retour à l'accueil"
+                    className="w-9 h-9 rounded-xl bg-white border border-[#E5E7EB] text-[#374151] hover:bg-[#F3F4F6] inline-flex items-center justify-center shrink-0"
                   >
-                    <span>{stats.todayCount} passage{stats.todayCount > 1 ? 's' : ''}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-semibold text-[#111827]">{formatFCFA(stats.todayRevenue)}</span>
+                    <ArrowLeft className="w-4 h-4" />
                   </button>
                 )}
+                <div
+                  className={`w-10 h-10 rounded-xl border inline-flex items-center justify-center shrink-0 ${
+                    tab === 'apartments'
+                      ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]'
+                      : 'bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]'
+                  }`}
+                >
+                  {tab === 'apartments' ? (
+                    <Building2 className="w-5 h-5" />
+                  ) : (
+                    <BedDouble className="w-5 h-5" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <h1 className="font-display text-xl sm:text-2xl font-semibold text-[#111827] tracking-tight leading-none truncate">
+                    {tab === 'apartments' ? 'Appartements' : 'Chambres'}
+                  </h1>
+                  {isHousekeeping ? (
+                    <p className="mt-1 text-xs text-[#6B7280]">
+                      Suivi nettoyage et disponibilité
+                    </p>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setTab('cash')}
+                      className="mt-1 text-xs text-[#6B7280] hover:text-[#111827] tabular-nums inline-flex items-center gap-1.5"
+                    >
+                      <span>{stats.todayCount} passage{stats.todayCount > 1 ? 's' : ''}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-semibold text-[#111827]">{formatFCFA(stats.todayRevenue)}</span>
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 {!isHousekeeping && (
@@ -3483,7 +3948,7 @@ export function RoomBoardApp() {
                     <span className="hidden sm:inline">QR Codes</span>
                   </button>
                 )}
-                {workspaceSection === 'appartements' && isManager && (
+                {tab === 'apartments' && isManager && (
                   <button
                     type="button"
                     onClick={() => openNewRoom('appartement')}
@@ -3571,9 +4036,9 @@ export function RoomBoardApp() {
             </div>
 
             {/* Unified single-row filter strip with live counts */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 -mx-2.5 px-2.5 sm:mx-0 sm:px-0">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 -mx-3 px-3 sm:mx-0 sm:px-0">
               {([
-                { id: 'all', label: workspaceSection === 'appartements' ? 'Tous' : 'Toutes', count: sectionUnits.length, activeCls: 'bg-[#111827] border-[#111827] text-white' },
+                { id: 'all', label: tab === 'apartments' ? 'Tous' : 'Toutes', count: sectionUnits.length, activeCls: 'bg-[#111827] border-[#111827] text-white' },
                 { id: 'libre', label: 'Libres', count: stats.free, activeCls: 'bg-[#059669] border-[#059669] text-white' },
                 { id: 'occupee', label: 'Occupées', count: stats.occupied, activeCls: 'bg-[#2563EB] border-[#2563EB] text-white' },
                 { id: 'overdue', label: 'Écoulé', count: stats.overdue, activeCls: 'bg-[#DC2626] border-[#DC2626] text-white' },
@@ -3609,7 +4074,7 @@ export function RoomBoardApp() {
                   value={roomSearch}
                   onChange={(e) => setRoomSearch(e.target.value)}
                   placeholder={
-                    workspaceSection === 'appartements'
+                    tab === 'apartments'
                       ? 'Trouver un appartement ou un client…'
                       : 'Trouver une chambre ou un client…'
                   }
@@ -3633,12 +4098,12 @@ export function RoomBoardApp() {
               <div className="bg-white border border-[#E5E7EB] rounded-2xl p-10 text-center space-y-3">
                 <p className="font-display text-lg font-semibold text-[#111827]">
                   {sectionUnits.length === 0
-                    ? workspaceSection === 'appartements'
+                    ? tab === 'apartments'
                       ? 'Aucun appartement enregistré'
                       : 'Aucune chambre enregistrée'
                     : roomSearch
                     ? `Aucun résultat pour « ${roomSearch} »`
-                    : workspaceSection === 'appartements'
+                    : tab === 'apartments'
                     ? 'Aucun appartement dans ce filtre'
                     : 'Aucune chambre dans ce filtre'}
                 </p>
@@ -3647,13 +4112,13 @@ export function RoomBoardApp() {
                     <button
                       type="button"
                       onClick={() =>
-                        openNewRoom(workspaceSection === 'appartements' ? 'appartement' : 'chambre')
+                        openNewRoom(tab === 'apartments' ? 'appartement' : 'chambre')
                       }
                       className="px-4 h-10 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>
-                        {workspaceSection === 'appartements'
+                        {tab === 'apartments'
                           ? 'Ajouter mon premier appartement'
                           : 'Ajouter ma première chambre'}
                       </span>
@@ -3668,7 +4133,7 @@ export function RoomBoardApp() {
                     }}
                     className="px-4 h-10 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-xs font-semibold text-[#111827] hover:bg-[#EFF1F5]"
                   >
-                    {workspaceSection === 'appartements'
+                    {tab === 'apartments'
                       ? 'Afficher tous les appartements'
                       : 'Afficher toutes les chambres'}
                   </button>
@@ -4180,9 +4645,40 @@ export function RoomBoardApp() {
                 })}
               </div>
             )}
-              </>
-            )}
           </div>
+        )}
+
+        {tab === 'pool' && !isHousekeeping && (
+          <PoolSpaceView
+            history={state.history}
+            poolSpace={state.settings.poolSpace}
+            defaultPaymentMethod={state.settings.defaultPaymentMethod || 'Espèces'}
+            nowMs={nowMs}
+            isManager={isManager}
+            onSavePoolSpace={handleSavePoolSpace}
+            onRecordEntry={handleRecordPoolSpaceEntry}
+            onSettleHistoryItem={handleSettleHistoryItem}
+            onDeleteHistoryItem={handleDeleteHistoryItem}
+            onOpenReceipt={(r) => setActiveReceipt(r)}
+          />
+        )}
+
+        {tab === 'food' && !isHousekeeping && (
+          <FoodSalesView
+            products={state.products}
+            history={state.history}
+            defaultPaymentMethod={state.settings.defaultPaymentMethod || 'Espèces'}
+            nowMs={nowMs}
+            isManager={isManager}
+            resolveUrl={resolveUrl}
+            onSaveProduct={handleSaveProduct}
+            onDeleteProduct={handleDeleteProduct}
+            onAddCustomImage={handleAddAndSyncCustomImage}
+            onRecordFoodSale={handleRecordFoodSale}
+            onDeleteHistoryItem={handleDeleteHistoryItem}
+            onOpenReceipt={(r) => setActiveReceipt(r)}
+            onNotify={pushToast}
+          />
         )}
 
         {tab === 'reservations' && (
@@ -4209,6 +4705,7 @@ export function RoomBoardApp() {
             history={state.history}
             activeStays={state.stays}
             expenses={state.expenses}
+            rooms={state.rooms}
             settings={state.settings}
             nowMs={nowMs}
             isManager={isManager}
@@ -4316,35 +4813,60 @@ export function RoomBoardApp() {
           />
         )}
         </div>
+        </div>
       </main>
 
-      {/* Mobile bottom tab bar — hidden for housekeeping role */}
-      {!isHousekeeping && (
+      {/* Mobile bottom tab bar — frosted iOS style with service-matched active color */}
+      {!isHousekeeping && !isSingleServiceStaff && (
       <nav
-        className="shrink-0 z-30 sm:hidden bg-white/95 backdrop-blur-md border-t border-[#E5E7EB] pb-safe px-safe no-print"
+        className="shrink-0 z-30 md:hidden bg-white/90 backdrop-blur-lg border-t border-[#E5E7EB]/80 pb-safe px-safe no-print"
         aria-label="Navigation mobile"
       >
-        <div className="grid grid-cols-5 h-14">
+        <div
+          className="grid h-[56px]"
+          style={{
+            gridTemplateColumns: `repeat(${
+              restrictedServices ? restrictedServices.length + 1 : 5
+            }, minmax(0, 1fr))`,
+          }}
+        >
           {([
-            { id: 'rooms', label: 'Chambres', icon: Clock },
-            { id: 'reservations', label: 'Résa', icon: CalendarClock },
-            { id: 'cash', label: 'Caisse', icon: Wallet },
-            { id: 'history', label: 'Historique', icon: CheckCircle2 },
-            { id: 'settings', label: 'Réglages', icon: Settings },
-          ] as const).map((item) => {
+            { id: 'home', label: 'Accueil', icon: Home, activeText: 'text-[#111827]', bar: 'bg-[#111827]' },
+            { id: 'rooms', label: 'Chambres', icon: BedDouble, activeText: 'text-[#1D4ED8]', bar: 'bg-[#2563EB]' },
+            { id: 'apartments', label: 'Appart.', icon: Building2, activeText: 'text-[#15803D]', bar: 'bg-[#16A34A]' },
+            { id: 'pool', label: 'Piscine', icon: Waves, activeText: 'text-[#0E7490]', bar: 'bg-[#0891B2]' },
+            { id: 'food', label: 'Resto', icon: UtensilsCrossed, activeText: 'text-[#C2410C]', bar: 'bg-[#EA580C]' },
+            { id: 'cash', label: 'Caisse', icon: Wallet, activeText: 'text-[#047857]', bar: 'bg-[#059669]' },
+          ] as const)
+            .filter((item) => {
+              if (item.id === 'home') return true;
+              if (item.id === 'cash') return !restrictedServices;
+              if (restrictedServices) return canAccessService(item.id);
+              return item.id !== 'pool';
+            })
+            .map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setTab(item.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium active:bg-[#F3F4F6] transition-colors min-h-[44px] ${
-                  active ? 'text-[#2563EB] font-semibold' : 'text-[#6B7280]'
+                onClick={() => {
+                  if (item.id === 'rooms' || item.id === 'apartments') {
+                    setFilter('all');
+                    setRoomSearch('');
+                  }
+                  setTab(item.id);
+                }}
+                className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] tracking-tight min-h-[48px] tap-press ${
+                  active ? `${item.activeText} font-bold` : 'text-[#6B7280] font-medium'
                 }`}
               >
+                {active && (
+                  <span className={`absolute top-0 left-1/2 -translate-x-1/2 w-8 h-0.5 rounded-full ${item.bar}`} />
+                )}
                 <Icon className="w-5 h-5" />
-                <span>{item.label}</span>
+                <span className="whitespace-nowrap">{item.label}</span>
               </button>
             );
           })}
@@ -4361,6 +4883,9 @@ export function RoomBoardApp() {
         pricingRules={state.settings.pricingRules}
         fneSettings={state.settings.fne}
         preselectedRoomId={preselectedRoomId}
+        unitTypeFilter={
+          tab === 'apartments' ? 'appartement' : tab === 'rooms' ? 'chambre' : undefined
+        }
         onClose={() => setCheckInOpen(false)}
         onConfirm={handleCheckIn}
       />
@@ -4441,17 +4966,31 @@ export function RoomBoardApp() {
             return (
               <div
                 key={t.id}
-                className={`pointer-events-auto border rounded-xl px-4 py-3 shadow-lg flex items-center justify-between gap-3 text-xs font-medium ${cls}`}
+                className={`pointer-events-auto border rounded-xl px-3.5 py-2.5 shadow-lg flex items-center justify-between gap-2.5 text-xs font-medium ${cls}`}
               >
-                <span>{t.text}</span>
-                <button
-                  type="button"
-                  onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
-                  className="opacity-70 hover:opacity-100 shrink-0"
-                  aria-label="Fermer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+                <span className="min-w-0 leading-snug">{t.text}</span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {t.action && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        t.action?.onClick();
+                        setToasts((prev) => prev.filter((x) => x.id !== t.id));
+                      }}
+                      className="h-8 px-2.5 rounded-lg bg-[#E3C58E] text-[#0B0D11] text-[11px] font-bold hover:bg-[#ECD3A3] whitespace-nowrap tap-press"
+                    >
+                      {t.action.label}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
+                    className="opacity-70 hover:opacity-100 shrink-0 w-7 h-7 inline-flex items-center justify-center"
+                    aria-label="Fermer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             );
           })}

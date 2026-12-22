@@ -11,6 +11,7 @@ import {
   calculateRoomPrice,
   formatDurationFrench,
   getBalanceBreakdown,
+  isFoodProduct,
   sumConsumptions,
 } from '../../lib/simpleStore';
 import { MoneyInput } from './MoneyInput';
@@ -143,29 +144,32 @@ export function StayEditModal({
 
   return (
     <div
-      className="fixed inset-0 z-[65] flex items-end sm:items-center justify-center bg-[#111827]/50 backdrop-blur-xs p-0 sm:p-4 no-print"
+      className="fixed inset-0 z-[65] flex items-end sm:items-center justify-center bg-[#111827]/50 backdrop-blur-xs p-0 sm:p-4 no-print backdrop-enter"
       role="dialog"
       aria-modal="true"
       aria-label={`Gérer Chambre ${stay.roomNumber}`}
     >
-      <div className="w-full max-w-md bg-white border border-[#E5E7EB] rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[90dvh] overflow-y-auto app-scroll pb-safe-modal">
-        <div className="flex items-start justify-between gap-2 px-4 py-3 border-b border-[#E5E7EB]">
-          <div className="min-w-0">
-            <h2 className="font-display text-lg font-semibold text-[#111827] truncate">
-              Ch. {stay.roomNumber} · {stay.guestName}
-            </h2>
-            <p className="text-xs text-[#6B7280] mt-0.5 tabular-nums">
-              Fin prévue à <strong className="text-[#111827]">{formatTimeShort(stay.endsAt)}</strong> · {stay.durationLabel}
-            </p>
+      <div className="w-full max-w-md bg-white border border-[#E5E7EB] rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[92dvh] overflow-y-auto app-scroll pb-safe-modal sm:pb-0 sheet-enter">
+        <div className="sticky top-0 z-10 bg-white">
+          <div className="w-10 h-1 rounded-full bg-[#D1D5DB] mx-auto pt-0 mt-2.5 mb-0.5 sm:hidden" aria-hidden="true" />
+          <div className="flex items-start justify-between gap-2 px-4 py-3 border-b border-[#E5E7EB]">
+            <div className="min-w-0">
+              <h2 className="font-display text-lg font-semibold text-[#111827] truncate">
+                Ch. {stay.roomNumber} · {stay.guestName}
+              </h2>
+              <p className="text-xs text-[#6B7280] mt-0.5 tabular-nums">
+                Fin prévue à <strong className="text-[#111827]">{formatTimeShort(stay.endsAt)}</strong> · {stay.durationLabel}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fermer"
+              className="w-10 h-10 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center text-[#6B7280] hover:bg-[#F6F7F9] shrink-0"
+            >
+              <X className="w-5 h-5 sm:w-4 sm:h-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fermer"
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-[#6B7280] hover:bg-[#F6F7F9]"
-          >
-            <X className="w-4 h-4" />
-          </button>
         </div>
 
         {/* Sub-tabs */}
@@ -174,7 +178,7 @@ export function StayEditModal({
             <button
               type="button"
               onClick={() => setTab('extend')}
-              className={`h-8 rounded-lg text-[11px] font-semibold transition-all ${
+              className={`h-10 sm:h-8 rounded-lg text-xs sm:text-[11px] font-semibold transition-all tap-press ${
                 tab === 'extend' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#6B7280]'
               }`}
             >
@@ -183,11 +187,11 @@ export function StayEditModal({
             <button
               type="button"
               onClick={() => setTab('extras')}
-              className={`h-8 rounded-lg text-[11px] font-semibold transition-all inline-flex items-center justify-center gap-1 ${
+              className={`h-10 sm:h-8 rounded-lg text-xs sm:text-[11px] font-semibold transition-all tap-press inline-flex items-center justify-center gap-1 ${
                 tab === 'extras' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#6B7280]'
               }`}
             >
-              <Coffee className="w-3 h-3 shrink-0" />
+              <Coffee className="w-3.5 h-3.5 sm:w-3 sm:h-3 shrink-0" />
               <span className="truncate">Extras</span>
               {(stay.consumptions?.length || 0) > 0 && (
                 <span className="text-[10px] font-bold px-1.5 py-0 rounded-full bg-[#EFF6FF] text-[#2563EB] tabular-nums">
@@ -198,7 +202,7 @@ export function StayEditModal({
             <button
               type="button"
               onClick={() => setTab('edit')}
-              className={`h-8 rounded-lg text-[11px] font-semibold transition-all ${
+              className={`h-10 sm:h-8 rounded-lg text-xs sm:text-[11px] font-semibold transition-all tap-press ${
                 tab === 'edit' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#6B7280]'
               }`}
             >
@@ -349,7 +353,10 @@ export function StayEditModal({
                 stay.depositAmount
               );
               const activeProducts = products.filter(
-                (p) => p.active && (catFilter === 'all' || p.category === catFilter)
+                (p) =>
+                  p.active &&
+                  !isFoodProduct(p) &&
+                  (catFilter === 'all' || p.category === catFilter)
               );
               return (
                 <>
@@ -366,7 +373,10 @@ export function StayEditModal({
                       <div className="divide-y divide-[#E5E7EB]">
                         {items.map((item) => {
                           const linkedProduct = products.find((p) => p.id === item.productId);
-                          const canInc = !linkedProduct || linkedProduct.stockQty > 0;
+                          const canInc =
+                            !linkedProduct ||
+                            linkedProduct.trackStock === false ||
+                            linkedProduct.stockQty > 0;
                           return (
                             <div
                               key={item.id}
@@ -421,7 +431,7 @@ export function StayEditModal({
                   )}
 
                   {/* Category filter chips */}
-                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                     {(['all', ...PRODUCT_CATEGORIES] as const).map((cat) => {
                       const active = catFilter === cat;
                       return (
