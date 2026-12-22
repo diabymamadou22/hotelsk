@@ -14,6 +14,7 @@ import {
 import { unlockAudio } from '../../lib/alarmSound';
 import { formatFCFA, formatTimeShort } from '../../lib/format';
 import {
+  APARTMENT_DURATION_PRESETS,
   AggregatedClient,
   DURATION_PRESETS,
   FneInvoiceType,
@@ -28,6 +29,7 @@ import {
   formatDurationFrench,
   normalizePhoneKey,
 } from '../../lib/simpleStore';
+import { MoneyInput } from './MoneyInput';
 
 const PAYMENT_OPTIONS: {
   value: PaymentMethodSimple;
@@ -135,7 +137,9 @@ export function CheckInDialog({
   if (!open) return null;
 
   const selectedRoom = rooms.find((r) => r.id === roomId) || freeRooms[0];
-  const preset = DURATION_PRESETS.find((p) => p.id === presetId);
+  const isApartment = selectedRoom?.unitType === 'appartement';
+  const activePresets = isApartment ? APARTMENT_DURATION_PRESETS : DURATION_PRESETS;
+  const preset = activePresets.find((p) => p.id === presetId) || (presetId === 'custom' ? undefined : activePresets[0]);
   const customTotalMinutes = Math.max(
     1,
     Math.min(
@@ -221,7 +225,7 @@ export function CheckInDialog({
             </h2>
             {selectedRoom && (
               <p className="text-xs text-[#6B7280] mt-0.5 tabular-nums truncate">
-                Ch. {selectedRoom.number} · {durationLabel} · fin {formatTimeShort(projectedEnd)}
+                {isApartment ? 'Appart.' : 'Ch.'} {selectedRoom.number} · {durationLabel} · fin {formatTimeShort(projectedEnd)}
               </p>
             )}
           </div>
@@ -254,11 +258,19 @@ export function CheckInDialog({
             <div className="flex-1 min-h-0 overflow-y-auto app-scroll px-4 py-4 space-y-4">
               {/* Room selector */}
               <div>
-                <label className="block text-xs font-medium text-[#374151] mb-1">Chambre</label>
+                <label className="block text-xs font-medium text-[#374151] mb-1">
+                  {isApartment ? 'Appartement' : 'Chambre'}
+                </label>
                 <select
                   value={selectedRoom?.id || ''}
                   onChange={(e) => {
+                    const nextRoom = rooms.find((r) => r.id === e.target.value);
                     setRoomId(e.target.value);
+                    if (nextRoom?.unitType === 'appartement') {
+                      setPresetId('12h');
+                    } else if (presetId === '12h' || presetId === '1j') {
+                      setPresetId('2h');
+                    }
                     setCustomAmount('');
                     setCustomDeposit('');
                   }}
@@ -267,7 +279,9 @@ export function CheckInDialog({
                 >
                   {freeRooms.map((r) => (
                     <option key={r.id} value={r.id}>
-                      Ch. {r.number} — {r.name} ({formatFCFA(r.rate1h)} / h)
+                      {r.unitType === 'appartement'
+                        ? `Appart. ${r.number} — ${r.name} (2h : ${formatFCFA(r.rate2h)})`
+                        : `Ch. ${r.number} — ${r.name} (${formatFCFA(r.rate1h)} / h)`}
                     </option>
                   ))}
                 </select>
@@ -282,9 +296,9 @@ export function CheckInDialog({
                     Fin {formatTimeShort(projectedEnd)}
                   </span>
                 </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {DURATION_PRESETS.map((p) => {
-                    const active = presetId === p.id;
+                <div className={`grid ${isApartment ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'} gap-2`}>
+                  {activePresets.map((p) => {
+                    const active = (preset?.id || presetId) === p.id;
                     return (
                       <button
                         key={p.id}
@@ -425,12 +439,10 @@ export function CheckInDialog({
                 <label className="block text-xs font-medium text-[#374151] mb-1">
                   Montant total (FCFA)
                 </label>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
+                <MoneyInput
                   value={customAmount !== '' ? customAmount : String(autoAmount)}
-                  onChange={(e) => setCustomAmount(e.target.value)}
+                  onValueChange={(raw) => setCustomAmount(raw)}
+                  suffix="FCFA"
                   className="w-full h-11 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-base font-mono font-bold text-[#111827] tabular-nums focus:bg-white focus:border-[#2563EB]"
                 />
                 {pricingAdjusted.appliedRules.length > 0 && customAmount === '' && (
@@ -544,12 +556,10 @@ export function CheckInDialog({
                           </button>
                         </div>
                       </div>
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        min={0}
+                      <MoneyInput
                         value={customDeposit !== '' ? customDeposit : String(finalAmount)}
-                        onChange={(e) => setCustomDeposit(e.target.value)}
+                        onValueChange={(raw) => setCustomDeposit(raw)}
+                        suffix="FCFA"
                         className="w-full h-11 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono text-[#111827] tabular-nums focus:bg-white focus:border-[#2563EB]"
                       />
                     </div>

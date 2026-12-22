@@ -1,8 +1,18 @@
 import { CustomerTier, PackageType, Room } from '../types';
 
+export function formatSpacedNumber(value: number | string): string {
+  const num =
+    typeof value === 'string'
+      ? Number(value.replace(/[^\d-]/g, ''))
+      : value;
+  const rounded = Math.round(Number.isFinite(num) ? num : 0);
+  const sign = rounded < 0 ? '-' : '';
+  const absStr = String(Math.abs(rounded));
+  return sign + absStr.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+}
+
 export function formatFCFA(amount: number): string {
-  const rounded = Math.round(Number.isFinite(amount) ? amount : 0);
-  return `${rounded.toLocaleString('fr-FR')} FCFA`;
+  return `${formatSpacedNumber(amount)} FCFA`;
 }
 
 export function formatCompactFCFA(amount: number): string {
@@ -11,7 +21,7 @@ export function formatCompactFCFA(amount: number): string {
     return `${(n / 1_000_000).toFixed(2).replace('.', ',')} M FCFA`;
   }
   if (Math.abs(n) >= 1_000) {
-    return `${Math.round(n / 1_000).toLocaleString('fr-FR')} k FCFA`;
+    return `${formatSpacedNumber(Math.round(n / 1_000))} k FCFA`;
   }
   return formatFCFA(n);
 }

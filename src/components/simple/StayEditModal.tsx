@@ -13,6 +13,7 @@ import {
   getBalanceBreakdown,
   sumConsumptions,
 } from '../../lib/simpleStore';
+import { MoneyInput } from './MoneyInput';
 
 export function StayEditModal({
   stay,
@@ -299,11 +300,10 @@ export function StayEditModal({
             <div className="grid grid-cols-2 gap-3">
               <label className="block">
                 <span className="block text-xs font-medium text-[#374151] mb-1">Supplément (FCFA)</span>
-                <input
-                  type="number"
-                  min={0}
+                <MoneyInput
                   value={extPrice !== '' ? extPrice : String(autoExtPrice)}
-                  onChange={(e) => setExtPrice(e.target.value)}
+                  onValueChange={setExtPrice}
+                  suffix="F"
                   className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono font-semibold text-[#111827] tabular-nums"
                 />
               </label>
@@ -567,21 +567,17 @@ export function StayEditModal({
             <div className="grid grid-cols-3 gap-2.5">
               <label className="block">
                 <span className="block text-xs font-medium text-[#374151] mb-1">Total (FCFA)</span>
-                <input
-                  type="number"
-                  min={0}
+                <MoneyInput
                   value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
+                  onValueChange={setAmount}
                   className="w-full h-10 px-2.5 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono font-semibold text-[#111827] tabular-nums"
                 />
               </label>
               <label className="block">
                 <span className="block text-xs font-medium text-[#374151] mb-1">Payé / Acompte</span>
-                <input
-                  type="number"
-                  min={0}
+                <MoneyInput
                   value={deposit}
-                  onChange={(e) => setDeposit(e.target.value)}
+                  onValueChange={setDeposit}
                   className="w-full h-10 px-2.5 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono text-[#111827] tabular-nums"
                 />
               </label>

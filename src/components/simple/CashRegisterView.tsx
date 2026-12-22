@@ -16,6 +16,7 @@ import {
   isSameLocalDay,
 } from '../../lib/simpleStore';
 import { ReceiptData } from './SimpleReceiptModal';
+import { MoneyInput } from './MoneyInput';
 
 type CashRange = 'today' | 'yesterday' | '7d' | '30d' | 'all';
 
@@ -518,13 +519,10 @@ export function CashRegisterView({
               className="w-full h-11 sm:h-9 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-xs"
             />
             <div className="grid grid-cols-2 gap-2">
-              <input
-                type="number"
-                inputMode="numeric"
-                min={1}
+              <MoneyInput
                 required
                 value={expAmount}
-                onChange={(e) => setExpAmount(e.target.value)}
+                onValueChange={setExpAmount}
                 placeholder="Montant (FCFA)"
                 className="w-full h-11 sm:h-9 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-xs font-mono tabular-nums"
               />

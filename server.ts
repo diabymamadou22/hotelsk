@@ -308,7 +308,9 @@ async function startServer() {
         host: '0.0.0.0',
         port: PORT,
         allowedHosts: true,
-        hmr: process.env.DISABLE_HMR !== 'true',
+        hmr: false,
+        ws: false,
+        watch: null,
       },
       appType: 'spa',
     });

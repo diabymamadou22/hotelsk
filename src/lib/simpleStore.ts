@@ -5,10 +5,13 @@ import { BRAND_IMAGES } from './seedData';
 export type SimpleRoomStatus = 'libre' | 'occupee' | 'a_nettoyer' | 'maintenance';
 export type StaffRole = 'gerant' | 'reception' | 'menage';
 
+export type SimpleUnitType = 'chambre' | 'appartement';
+
 export interface SimpleRoom {
   id: string;
   number: string;
   name: string;
+  unitType?: SimpleUnitType;
   category: 'Standard' | 'Supérieure' | 'Exécutive' | 'Suite';
   imageUrl: string;
   rate1h: number;
@@ -16,6 +19,10 @@ export interface SimpleRoom {
   rate3h: number;
   rate6h: number;
   rateNight: number;
+  /** Optional 12-hour apartment rate (defaults to rateNight if unset). */
+  rate12h?: number;
+  /** Optional 24-hour / 1-day apartment rate. */
+  rate1d?: number;
   status: SimpleRoomStatus;
   notes?: string;
   /** Assigned housekeeper name during 'a_nettoyer' status. */
@@ -331,6 +338,22 @@ export const DEFAULT_SMS_REMINDER_SETTINGS: SmsReminderSettings = {
     '{hotel} : Bonjour {client}, il reste {minutes} min pour la Ch. {chambre} (fin à {heure_fin}). Merci de prévenir la réception pour prolonger.',
 };
 
+export interface PoolSpaceSettings {
+  poolPerPerson: number;
+  spaceEntryPerPerson: number;
+  weddingPrice: number;
+  birthdayPrice: number;
+  otherEventPrice: number;
+}
+
+export const DEFAULT_POOL_SPACE_SETTINGS: PoolSpaceSettings = {
+  poolPerPerson: 5000,
+  spaceEntryPerPerson: 2000,
+  weddingPrice: 500000,
+  birthdayPrice: 150000,
+  otherEventPrice: 100000,
+};
+
 export interface SimpleSettings {
   hotelName: string;
   hotelPhone: string;
@@ -349,6 +372,8 @@ export interface SimpleSettings {
   preAlertMinutes?: number;
   /** Automatic pre-expiry SMS reminder configuration. */
   smsReminder?: SmsReminderSettings;
+  /** Editable prices for Pool & Event Space module. */
+  poolSpace?: PoolSpaceSettings;
   pinEnabled: boolean;
   repeatMinutes: number;
   /** Sequential receipt counter (e.g. 1 -> REC-0001). */
@@ -405,6 +430,7 @@ export const DEFAULT_SIMPLE_SETTINGS: SimpleSettings = {
   warn5MinBefore: true,
   preAlertMinutes: 10,
   smsReminder: DEFAULT_SMS_REMINDER_SETTINGS,
+  poolSpace: DEFAULT_POOL_SPACE_SETTINGS,
   pinEnabled: true,
   repeatMinutes: 2,
   nextReceiptSeq: 1,
@@ -421,7 +447,9 @@ export interface DurationPreset {
   id: string;
   label: string;
   minutes: number;
-  rateKey: keyof Pick<SimpleRoom, 'rate1h' | 'rate2h' | 'rate3h' | 'rate6h' | 'rateNight'> | null;
+  rateKey:
+    | keyof Pick<SimpleRoom, 'rate1h' | 'rate2h' | 'rate3h' | 'rate6h' | 'rateNight' | 'rate12h' | 'rate1d'>
+    | null;
 }
 
 export const DURATION_PRESETS: DurationPreset[] = [
@@ -430,6 +458,12 @@ export const DURATION_PRESETS: DurationPreset[] = [
   { id: '3h', label: '3 h', minutes: 180, rateKey: 'rate3h' },
   { id: '6h', label: '6 h', minutes: 360, rateKey: 'rate6h' },
   { id: 'nuit', label: 'Nuitée', minutes: 720, rateKey: 'rateNight' },
+];
+
+export const APARTMENT_DURATION_PRESETS: DurationPreset[] = [
+  { id: '2h', label: '2 h', minutes: 120, rateKey: 'rate2h' },
+  { id: '12h', label: '12 h', minutes: 720, rateKey: 'rate12h' },
+  { id: '1j', label: '1 jour', minutes: 1440, rateKey: 'rate1d' },
 ];
 
 export function buildStarterRooms(): SimpleRoom[] {
@@ -713,6 +747,31 @@ function hydrateSimpleState(parsed: Partial<SimpleState>): SimpleState {
         ? Math.min(180, Math.floor(parsed.settings.defaultCleaningMinutes))
         : DEFAULT_SIMPLE_SETTINGS.defaultCleaningMinutes,
     pricingRules,
+    poolSpace: {
+      poolPerPerson: Math.max(
+        0,
+        Number(parsed.settings?.poolSpace?.poolPerPerson ?? DEFAULT_POOL_SPACE_SETTINGS.poolPerPerson) || 0
+      ),
+      spaceEntryPerPerson: Math.max(
+        0,
+        Number(
+          parsed.settings?.poolSpace?.spaceEntryPerPerson ??
+            DEFAULT_POOL_SPACE_SETTINGS.spaceEntryPerPerson
+        ) || 0
+      ),
+      weddingPrice: Math.max(
+        0,
+        Number(parsed.settings?.poolSpace?.weddingPrice ?? DEFAULT_POOL_SPACE_SETTINGS.weddingPrice) || 0
+      ),
+      birthdayPrice: Math.max(
+        0,
+        Number(parsed.settings?.poolSpace?.birthdayPrice ?? DEFAULT_POOL_SPACE_SETTINGS.birthdayPrice) || 0
+      ),
+      otherEventPrice: Math.max(
+        0,
+        Number(parsed.settings?.poolSpace?.otherEventPrice ?? DEFAULT_POOL_SPACE_SETTINGS.otherEventPrice) || 0
+      ),
+    },
     fne: {
       ...DEFAULT_FNE_SETTINGS,
       ...(parsed.settings?.fne || {}),
@@ -838,6 +897,21 @@ export function buildWhatsAppHref(phone: string, message: string): string {
 /** Calculates price for any custom duration based on the room's hourly rate & presets. */
 export function calculateRoomPrice(room: SimpleRoom | undefined, durationMinutes: number): number {
   if (!room || durationMinutes <= 0) return 0;
+  if (room.unitType === 'appartement') {
+    const r2h = Math.max(0, Number(room.rate2h) || 0);
+    const r12h = Math.max(0, Number(room.rate12h) || Number(room.rateNight) || 0);
+    const r1d = Math.max(0, Number(room.rate1d) || (r12h > 0 ? Math.round(r12h * 1.6) : 0));
+    if (durationMinutes === 120) return r2h;
+    if (durationMinutes === 720) return r12h;
+    if (durationMinutes === 1440) return r1d;
+    if (durationMinutes < 720 && r2h > 0) {
+      return Math.max(0, Math.round(((r2h / 120) * durationMinutes) / 100) * 100);
+    }
+    if (r1d > 0) {
+      return Math.max(0, Math.round(((r1d / 1440) * durationMinutes) / 100) * 100);
+    }
+    return r12h;
+  }
   if (durationMinutes === 60) return room.rate1h;
   if (durationMinutes === 120 && room.rate2h > 0) return room.rate2h;
   if (durationMinutes === 180 && room.rate3h > 0) return room.rate3h;

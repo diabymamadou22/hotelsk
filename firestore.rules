@@ -629,7 +629,7 @@ service cloud.firestore {
           'ownerUid', 'hotelName', 'hotelPhone', 'hotelAddress',
           'wifiName', 'wifiPassword', 'receiptFooterNote',
           'nextReceiptSeq', 'defaultPaymentMethod',
-          'autoOpenReceiptOnQuickStart', 'wakeLockEnabled', 'updatedAt'
+          'autoOpenReceiptOnQuickStart', 'wakeLockEnabled', 'poolSpace', 'updatedAt'
         ])
         && isValidId(data.ownerUid)
         && data.hotelName is string && data.hotelName.size() >= 1 && data.hotelName.size() <= 80
@@ -642,6 +642,18 @@ service cloud.firestore {
         && (!('defaultPaymentMethod' in data) || data.defaultPaymentMethod in ['Espèces', 'Mobile Money', 'Carte'])
         && (!('autoOpenReceiptOnQuickStart' in data) || data.autoOpenReceiptOnQuickStart is bool)
         && (!('wakeLockEnabled' in data) || data.wakeLockEnabled is bool)
+        && (!('poolSpace' in data) || (
+          data.poolSpace is map
+          && data.poolSpace.keys().hasOnly([
+            'poolPerPerson', 'spaceEntryPerPerson',
+            'weddingPrice', 'birthdayPrice', 'otherEventPrice'
+          ])
+          && (!('poolPerPerson' in data.poolSpace) || (data.poolSpace.poolPerPerson is number && data.poolSpace.poolPerPerson >= 0 && data.poolSpace.poolPerPerson <= 100000000))
+          && (!('spaceEntryPerPerson' in data.poolSpace) || (data.poolSpace.spaceEntryPerPerson is number && data.poolSpace.spaceEntryPerPerson >= 0 && data.poolSpace.spaceEntryPerPerson <= 100000000))
+          && (!('weddingPrice' in data.poolSpace) || (data.poolSpace.weddingPrice is number && data.poolSpace.weddingPrice >= 0 && data.poolSpace.weddingPrice <= 100000000))
+          && (!('birthdayPrice' in data.poolSpace) || (data.poolSpace.birthdayPrice is number && data.poolSpace.birthdayPrice >= 0 && data.poolSpace.birthdayPrice <= 100000000))
+          && (!('otherEventPrice' in data.poolSpace) || (data.poolSpace.otherEventPrice is number && data.poolSpace.otherEventPrice >= 0 && data.poolSpace.otherEventPrice <= 100000000))
+        ))
         && data.updatedAt is timestamp;
     }
 
@@ -800,7 +812,7 @@ service cloud.firestore {
             'hotelName', 'hotelPhone', 'hotelAddress',
             'wifiName', 'wifiPassword', 'receiptFooterNote',
             'nextReceiptSeq', 'defaultPaymentMethod',
-            'autoOpenReceiptOnQuickStart', 'wakeLockEnabled', 'updatedAt'
+            'autoOpenReceiptOnQuickStart', 'wakeLockEnabled', 'poolSpace', 'updatedAt'
           ])) ||
           (isHotelMember(ownerUid) && incoming().diff(existing()).affectedKeys().hasOnly([
             'nextReceiptSeq', 'updatedAt'

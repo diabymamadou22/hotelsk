@@ -3,11 +3,13 @@ import { Trash2, Upload, X } from 'lucide-react';
 import { CustomGalleryImage, createCustomImageEntry } from '../../lib/customGallery';
 import { safeId } from '../../lib/format';
 import { BRAND_IMAGES, SUITE_GALLERY } from '../../lib/seedData';
-import { SimpleRoom, SimpleRoomStatus } from '../../lib/simpleStore';
+import { SimpleRoom, SimpleRoomStatus, SimpleUnitType } from '../../lib/simpleStore';
+import { MoneyInput } from './MoneyInput';
 
 export function RoomEditorModal({
   open,
   room,
+  defaultUnitType = 'chambre',
   focusPrice = false,
   customImages,
   resolveUrl,
@@ -18,6 +20,7 @@ export function RoomEditorModal({
 }: {
   open: boolean;
   room: SimpleRoom | null;
+  defaultUnitType?: SimpleUnitType;
   focusPrice?: boolean;
   customImages: CustomGalleryImage[];
   resolveUrl: (url?: string) => string | undefined;
@@ -26,6 +29,7 @@ export function RoomEditorModal({
   onDelete: (roomId: string) => void;
   onAddCustomImage: (img: CustomGalleryImage) => void;
 }) {
+  const [unitType, setUnitType] = useState<SimpleUnitType>(defaultUnitType);
   const [rNumber, setRNumber] = useState('');
   const [rName, setRName] = useState('');
   const [rCat, setRCat] = useState<SimpleRoom['category']>('Supérieure');
@@ -37,17 +41,22 @@ export function RoomEditorModal({
   const [r3h, setR3h] = useState('20000');
   const [r6h, setR6h] = useState('32000');
   const [rNight, setRNight] = useState('52000');
+  const [r12h, setR12h] = useState('35000');
+  const [r1d, setR1d] = useState('55000');
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const rate1hRef = useRef<HTMLInputElement | null>(null);
+  const rate2hAptRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setError(null);
     setConfirmDelete(false);
     if (room) {
+      const t: SimpleUnitType = room.unitType === 'appartement' ? 'appartement' : 'chambre';
+      setUnitType(t);
       setRNumber(room.number);
       setRName(room.name);
       setRCat(room.category);
@@ -59,49 +68,74 @@ export function RoomEditorModal({
       setR3h(String(room.rate3h));
       setR6h(String(room.rate6h));
       setRNight(String(room.rateNight));
+      setR12h(String(room.rate12h ?? room.rateNight));
+      setR1d(String(room.rate1d ?? Math.round(((room.rate12h ?? room.rateNight) * 1.5) / 500) * 500));
     } else {
+      setUnitType(defaultUnitType);
       setRNumber('');
       setRName('');
-      setRCat('Supérieure');
+      setRCat(defaultUnitType === 'appartement' ? 'Exécutive' : 'Supérieure');
       setRStatus('libre');
       setRNotes('');
-      setRImg(BRAND_IMAGES.chambreAmbre);
+      setRImg(
+        defaultUnitType === 'appartement'
+          ? BRAND_IMAGES.salonTerrasse
+          : BRAND_IMAGES.chambreAmbre
+      );
       setR1h('10000');
-      setR2h('15000');
+      setR2h(defaultUnitType === 'appartement' ? '15000' : '15000');
       setR3h('20000');
       setR6h('32000');
       setRNight('52000');
+      setR12h('35000');
+      setR1d('55000');
     }
     if (focusPrice) {
       setTimeout(() => {
-        rate1hRef.current?.focus();
-        rate1hRef.current?.select();
+        const target =
+          (room?.unitType || defaultUnitType) === 'appartement'
+            ? rate2hAptRef.current
+            : rate1hRef.current;
+        target?.focus();
+        target?.select();
       }, 60);
     }
-  }, [open, room, focusPrice]);
+  }, [open, room, focusPrice, defaultUnitType]);
 
   if (!open) return null;
+
+  const isApt = unitType === 'appartement';
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const num = rNumber.trim();
     const name = rName.trim();
     if (!num || !name) {
-      setError('Veuillez saisir le numéro et le nom de la chambre.');
+      setError(
+        isApt
+          ? 'Veuillez saisir le numéro et le nom de l’appartement.'
+          : 'Veuillez saisir le numéro et le nom de la chambre.'
+      );
       return;
     }
     setError(null);
+    const v2h = Math.max(0, Number(r2h) || 0);
+    const v12h = Math.max(0, Number(r12h) || 0);
+    const v1d = Math.max(0, Number(r1d) || 0);
+    const v1h = isApt ? Math.max(0, Math.round(v2h / 2 / 100) * 100) : Math.max(0, Number(r1h) || 0);
     onSave({
-      id: room?.id || safeId('rm'),
+      id: room?.id || safeId(isApt ? 'apt' : 'rm'),
       number: num,
       name,
+      unitType,
       category: rCat,
       imageUrl: rImg || BRAND_IMAGES.chambreAmbre,
-      rate1h: Math.max(0, Number(r1h) || 0),
-      rate2h: Math.max(0, Number(r2h) || 0),
+      rate1h: v1h,
+      rate2h: v2h,
       rate3h: Math.max(0, Number(r3h) || 0),
       rate6h: Math.max(0, Number(r6h) || 0),
-      rateNight: Math.max(0, Number(rNight) || 0),
+      rateNight: isApt ? v12h : Math.max(0, Number(rNight) || 0),
+      ...(isApt ? { rate12h: v12h, rate1d: v1d } : {}),
       status: room?.status === 'occupee' ? 'occupee' : rStatus,
       ...(rNotes.trim() ? { notes: rNotes.trim() } : {}),
     });
@@ -140,7 +174,11 @@ export function RoomEditorModal({
       <div className="w-full max-w-lg bg-white border border-[#E5E7EB] rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[90dvh] overflow-y-auto app-scroll pb-safe-modal">
         <div className="flex items-center justify-between px-4 py-3 border-b border-[#E5E7EB]">
           <h3 className="font-display text-lg font-semibold text-[#111827]">
-            {room ? `Modifier Chambre ${room.number}` : 'Nouvelle chambre'}
+            {room
+              ? `Modifier ${isApt ? 'Appart.' : 'Chambre'} ${room.number}`
+              : isApt
+              ? 'Nouvel appartement'
+              : 'Nouvelle chambre'}
           </h3>
           <button
             type="button"
@@ -158,6 +196,28 @@ export function RoomEditorModal({
               {error}
             </p>
           )}
+
+          {/* Type switcher */}
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#F3F4F6] border border-[#E5E7EB]">
+            <button
+              type="button"
+              onClick={() => setUnitType('chambre')}
+              className={`h-9 rounded-lg text-xs font-semibold transition-all ${
+                !isApt ? 'bg-white text-[#111827] shadow-xs' : 'text-[#6B7280] hover:text-[#111827]'
+              }`}
+            >
+              Chambre d’hôtel
+            </button>
+            <button
+              type="button"
+              onClick={() => setUnitType('appartement')}
+              className={`h-9 rounded-lg text-xs font-semibold transition-all ${
+                isApt ? 'bg-white text-[#111827] shadow-xs' : 'text-[#6B7280] hover:text-[#111827]'
+              }`}
+            >
+              Appartement (2h / 12h / 1j)
+            </button>
+          </div>
 
           <div className="grid grid-cols-3 gap-3">
             <div>
@@ -187,12 +247,14 @@ export function RoomEditorModal({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#374151] mb-1">Nom de la chambre</label>
+              <label className="block text-xs font-medium text-[#374151] mb-1">
+                {isApt ? 'Nom de l’appartement' : 'Nom de la chambre'}
+              </label>
               <input
                 value={rName}
                 onChange={(e) => setRName(e.target.value)}
                 required
-                placeholder="Ex. Chambre Confort"
+                placeholder={isApt ? 'Ex. Appart. Meublé A1' : 'Ex. Chambre Confort'}
                 className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm text-[#111827] focus:bg-white focus:border-[#2563EB]"
               />
             </div>
@@ -229,88 +291,120 @@ export function RoomEditorModal({
             />
           </div>
 
-          {/* Hourly rate & packages */}
-          <div className="space-y-3 pt-2 border-t border-[#F1F5F9]">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[#111827]">
-                Prix de la chambre (FCFA)
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  const base = Math.max(0, Number(r1h) || 0);
-                  setR2h(String(Math.round((base * 1.8) / 100) * 100));
-                  setR3h(String(Math.round((base * 2.5) / 100) * 100));
-                  setR6h(String(Math.round((base * 4.2) / 100) * 100));
-                  setRNight(String(Math.round((base * 7) / 100) * 100));
-                }}
-                className="text-[11px] font-semibold text-[#2563EB] hover:text-[#1D4ED8]"
-              >
-                Calculer auto depuis 1 h
-              </button>
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              <div className="col-span-3 sm:col-span-1">
-                <label className="block text-[11px] font-semibold text-[#1D4ED8] mb-1">
-                  Prix / 1 heure
-                </label>
-                <input
-                  ref={rate1hRef}
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  value={r1h}
-                  onChange={(e) => setR1h(e.target.value)}
-                  placeholder="Ex. 5000"
-                  className="w-full h-10 px-2.5 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] text-sm font-mono font-semibold text-[#111827] focus:bg-white focus:border-[#2563EB]"
-                />
+          {/* Hourly / apartment rates with live 3-digit spacing */}
+          {isApt ? (
+            <div className="space-y-3 pt-2 border-t border-[#F1F5F9]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#111827]">
+                  Tarifs de l’appartement (FCFA)
+                </span>
+                <span className="text-[11px] text-[#6B7280]">Espacement 3 chiffres auto</span>
               </div>
-              <div>
-                <label className="block text-[11px] text-[#6B7280] mb-1">2 h</label>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  value={r2h}
-                  onChange={(e) => setR2h(e.target.value)}
-                  className="w-full h-10 px-2 rounded-lg bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono text-[#111827] focus:bg-white focus:border-[#2563EB]"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] text-[#6B7280] mb-1">3 h</label>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  value={r3h}
-                  onChange={(e) => setR3h(e.target.value)}
-                  className="w-full h-10 px-2 rounded-lg bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono text-[#111827] focus:bg-white focus:border-[#2563EB]"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] text-[#6B7280] mb-1">6 h</label>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  value={r6h}
-                  onChange={(e) => setR6h(e.target.value)}
-                  className="w-full h-10 px-2 rounded-lg bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono text-[#111827] focus:bg-white focus:border-[#2563EB]"
-                />
-              </div>
-              <div className="col-span-2">
-                <label className="block text-[11px] text-[#6B7280] mb-1">Nuitée (12 h)</label>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  value={rNight}
-                  onChange={(e) => setRNight(e.target.value)}
-                  className="w-full h-10 px-2.5 rounded-lg bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono text-[#111827] focus:bg-white focus:border-[#2563EB]"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#1D4ED8] mb-1">
+                    Prix 2 h
+                  </label>
+                  <MoneyInput
+                    ref={rate2hAptRef}
+                    value={r2h}
+                    onValueChange={setR2h}
+                    placeholder="15 000"
+                    className="w-full h-11 px-3 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-sm font-mono font-semibold text-[#111827] focus:bg-white focus:border-[#2563EB] tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#111827] mb-1">
+                    Prix 12 h
+                  </label>
+                  <MoneyInput
+                    value={r12h}
+                    onValueChange={setR12h}
+                    placeholder="35 000"
+                    className="w-full h-11 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono font-semibold text-[#111827] focus:bg-white focus:border-[#2563EB] tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#065F46] mb-1">
+                    Prix 1 jour (24 h)
+                  </label>
+                  <MoneyInput
+                    value={r1d}
+                    onValueChange={setR1d}
+                    placeholder="55 000"
+                    className="w-full h-11 px-3 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-sm font-mono font-semibold text-[#111827] focus:bg-white focus:border-[#059669] tabular-nums"
+                  />
+                </div>
               </div>
             </div>
-          </div>
+          ) : (
+            <div className="space-y-3 pt-2 border-t border-[#F1F5F9]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#111827]">
+                  Prix de la chambre (FCFA)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const base = Math.max(0, Number(r1h) || 0);
+                    setR2h(String(Math.round((base * 1.8) / 100) * 100));
+                    setR3h(String(Math.round((base * 2.5) / 100) * 100));
+                    setR6h(String(Math.round((base * 4.2) / 100) * 100));
+                    setRNight(String(Math.round((base * 7) / 100) * 100));
+                  }}
+                  className="text-[11px] font-semibold text-[#2563EB] hover:text-[#1D4ED8]"
+                >
+                  Calculer auto depuis 1 h
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div className="col-span-3 sm:col-span-1">
+                  <label className="block text-[11px] font-semibold text-[#1D4ED8] mb-1">
+                    Prix / 1 heure
+                  </label>
+                  <MoneyInput
+                    ref={rate1hRef}
+                    value={r1h}
+                    onValueChange={setR1h}
+                    placeholder="10 000"
+                    className="w-full h-10 px-2.5 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] text-sm font-mono font-semibold text-[#111827] focus:bg-white focus:border-[#2563EB] tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-[#6B7280] mb-1">2 h</label>
+                  <MoneyInput
+                    value={r2h}
+                    onValueChange={setR2h}
+                    className="w-full h-10 px-2 rounded-lg bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono text-[#111827] focus:bg-white focus:border-[#2563EB] tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-[#6B7280] mb-1">3 h</label>
+                  <MoneyInput
+                    value={r3h}
+                    onValueChange={setR3h}
+                    className="w-full h-10 px-2 rounded-lg bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono text-[#111827] focus:bg-white focus:border-[#2563EB] tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-[#6B7280] mb-1">6 h</label>
+                  <MoneyInput
+                    value={r6h}
+                    onValueChange={setR6h}
+                    className="w-full h-10 px-2 rounded-lg bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono text-[#111827] focus:bg-white focus:border-[#2563EB] tabular-nums"
+                  />
+                </div>
+                <div className="col-span-2">
+                  <label className="block text-[11px] text-[#6B7280] mb-1">Nuitée (12 h)</label>
+                  <MoneyInput
+                    value={rNight}
+                    onValueChange={setRNight}
+                    className="w-full h-10 px-2.5 rounded-lg bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono text-[#111827] focus:bg-white focus:border-[#2563EB] tabular-nums"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Room photo picker */}
           <div className="space-y-2 pt-2 border-t border-[#F1F5F9]">
@@ -408,7 +502,11 @@ export function RoomEditorModal({
               type="submit"
               className="h-10 px-5 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] ml-auto"
             >
-              {room ? 'Enregistrer' : 'Ajouter la chambre'}
+              {room
+                ? 'Enregistrer'
+                : isApt
+                ? 'Ajouter l’appartement'
+                : 'Ajouter la chambre'}
             </button>
           </div>
         </form>

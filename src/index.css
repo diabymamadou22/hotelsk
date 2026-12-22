@@ -228,6 +228,33 @@
     box-shadow: none !important;
     margin: 0 auto !important;
   }
+  body.printing-qr-sheet > *:not(#printable-qr-sheet-portal) {
+    display: none !important;
+  }
+  body.printing-qr-sheet #printable-qr-sheet-portal {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    background: #ffffff !important;
+    backdrop-filter: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  body.printing-qr-sheet #printable-qr-sheet-portal .qr-sheet-grid {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 8mm !important;
+    padding: 4mm !important;
+  }
+  body.printing-qr-sheet #printable-qr-sheet-portal .qr-unit-card {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    border: 1.5px solid #111827 !important;
+    box-shadow: none !important;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

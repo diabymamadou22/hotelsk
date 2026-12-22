@@ -20,7 +20,9 @@ import {
   ActiveStay,
   CashShift,
   ClientProfile,
+  DEFAULT_POOL_SPACE_SETTINGS,
   ExpenseItem,
+  PoolSpaceSettings,
   SimpleReservation,
   SimpleRoom,
   SimpleSettings,
@@ -148,6 +150,25 @@ function stableJson(value: unknown): string {
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableJson(v)}`).join(',')}}`;
 }
 
+function normalizePoolSpace(raw: unknown): PoolSpaceSettings {
+  const src = (raw && typeof raw === 'object' ? raw : {}) as Partial<PoolSpaceSettings>;
+  const clamp = (v: unknown, fallback: number) => {
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < 0) return fallback;
+    return Math.min(100_000_000, Math.round(n));
+  };
+  return {
+    poolPerPerson: clamp(src.poolPerPerson, DEFAULT_POOL_SPACE_SETTINGS.poolPerPerson),
+    spaceEntryPerPerson: clamp(
+      src.spaceEntryPerPerson,
+      DEFAULT_POOL_SPACE_SETTINGS.spaceEntryPerPerson
+    ),
+    weddingPrice: clamp(src.weddingPrice, DEFAULT_POOL_SPACE_SETTINGS.weddingPrice),
+    birthdayPrice: clamp(src.birthdayPrice, DEFAULT_POOL_SPACE_SETTINGS.birthdayPrice),
+    otherEventPrice: clamp(src.otherEventPrice, DEFAULT_POOL_SPACE_SETTINGS.otherEventPrice),
+  };
+}
+
 function extractWorkspaceFields(settings: SimpleSettings) {
   return {
     hotelName: (settings.hotelName || 'HOTEL ESCAL').slice(0, 80),
@@ -160,6 +181,7 @@ function extractWorkspaceFields(settings: SimpleSettings) {
     defaultPaymentMethod: settings.defaultPaymentMethod || 'Espèces',
     autoOpenReceiptOnQuickStart: Boolean(settings.autoOpenReceiptOnQuickStart),
     wakeLockEnabled: Boolean(settings.wakeLockEnabled),
+    poolSpace: normalizePoolSpace(settings.poolSpace),
   };
 }
 
@@ -689,6 +711,7 @@ export async function pullHotelWorkspace(ownerUid: string): Promise<Partial<Simp
         defaultPaymentMethod: ws.defaultPaymentMethod || 'Espèces',
         autoOpenReceiptOnQuickStart: Boolean(ws.autoOpenReceiptOnQuickStart),
         wakeLockEnabled: typeof ws.wakeLockEnabled === 'boolean' ? ws.wakeLockEnabled : true,
+        poolSpace: normalizePoolSpace(ws.poolSpace),
         cloudHotelId: safeOwnerUid,
         cloudLastSyncAt: new Date().toISOString(),
       } as SimpleSettings,
@@ -754,6 +777,7 @@ export function subscribeHotelWorkspace(
           defaultPaymentMethod: ws.defaultPaymentMethod || 'Espèces',
           autoOpenReceiptOnQuickStart: Boolean(ws.autoOpenReceiptOnQuickStart),
           wakeLockEnabled: typeof ws.wakeLockEnabled === 'boolean' ? ws.wakeLockEnabled : true,
+          poolSpace: normalizePoolSpace(ws.poolSpace),
         } as SimpleSettings);
 
         const wsJson = stableJson(normalized);
