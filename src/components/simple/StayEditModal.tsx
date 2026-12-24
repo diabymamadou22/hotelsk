@@ -3,6 +3,7 @@ import { Clock, Coffee, Minus, Plus, Printer, Trash2, X } from 'lucide-react';
 import { formatFCFA, formatTimeShort } from '../../lib/format';
 import {
   ActiveStay,
+  MOBILE_MONEY_OPERATORS,
   PRODUCT_CATEGORIES,
   PaymentMethodSimple,
   ProductCategory,
@@ -40,6 +41,7 @@ export function StayEditModal({
     amount: number;
     depositAmount: number;
     paymentMethod: PaymentMethodSimple;
+    paymentDetail?: string;
     paymentRef?: string;
     notes?: string;
   }) => void;
@@ -58,6 +60,7 @@ export function StayEditModal({
   const [amount, setAmount] = useState('0');
   const [deposit, setDeposit] = useState('0');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodSimple>('Espèces');
+  const [paymentDetail, setPaymentDetail] = useState('Wave');
   const [paymentRef, setPaymentRef] = useState('');
   const [notes, setNotes] = useState('');
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -81,6 +84,7 @@ export function StayEditModal({
     setAmount(String(stay.amount));
     setDeposit(String(typeof stay.depositAmount === 'number' ? stay.depositAmount : stay.amount));
     setPaymentMethod(stay.paymentMethod || 'Espèces');
+    setPaymentDetail(stay.paymentDetail || 'Wave');
     setPaymentRef(stay.paymentRef || '');
     setNotes(stay.notes || '');
     setConfirmCancel(false);
@@ -94,14 +98,17 @@ export function StayEditModal({
   }, [stayId]);
 
   useEffect(() => {
-    if (!stay) return;
+    if (!stay || tab === 'edit') return;
     setAmount(String(stay.amount));
     setDeposit(String(typeof stay.depositAmount === 'number' ? stay.depositAmount : stay.amount));
-  }, [stay?.amount, stay?.depositAmount]);
+  }, [stay?.amount, stay?.depositAmount, tab]);
 
   if (!stay) return null;
 
   const currentRoom = rooms.find((r) => r.id === stay.roomId);
+  const isApartment = currentRoom?.unitType === 'appartement';
+  const unitShort = isApartment ? 'Appart.' : 'Ch.';
+  const unitFull = isApartment ? 'Appartement' : 'Chambre';
   const effectiveExtMin = extCustomMode
     ? Math.max(5, Math.min(2880, (Number(extCustomH) || 0) * 60 + (Number(extCustomM) || 0)))
     : extMinutes;
@@ -127,6 +134,7 @@ export function StayEditModal({
       amount: numAmt,
       depositAmount: numDep,
       paymentMethod,
+      ...(paymentMethod === 'Mobile Money' ? { paymentDetail } : {}),
       ...(paymentMethod === 'Mobile Money' && paymentRef.trim()
         ? { paymentRef: paymentRef.trim().slice(0, 64) }
         : {}),
@@ -147,7 +155,7 @@ export function StayEditModal({
       className="fixed inset-0 z-[65] flex items-end sm:items-center justify-center bg-[#111827]/50 backdrop-blur-xs p-0 sm:p-4 no-print backdrop-enter"
       role="dialog"
       aria-modal="true"
-      aria-label={`Gérer Chambre ${stay.roomNumber}`}
+      aria-label={`Gérer ${unitFull} ${stay.roomNumber}`}
     >
       <div className="w-full max-w-md bg-white border border-[#E5E7EB] rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[92dvh] overflow-y-auto app-scroll pb-safe-modal sm:pb-0 sheet-enter">
         <div className="sticky top-0 z-10 bg-white">
@@ -155,7 +163,7 @@ export function StayEditModal({
           <div className="flex items-start justify-between gap-2 px-4 py-3 border-b border-[#E5E7EB]">
             <div className="min-w-0">
               <h2 className="font-display text-lg font-semibold text-[#111827] truncate">
-                Ch. {stay.roomNumber} · {stay.guestName}
+                {unitShort} {stay.roomNumber} · {stay.guestName}
               </h2>
               <p className="text-xs text-[#6B7280] mt-0.5 tabular-nums">
                 Fin prévue à <strong className="text-[#111827]">{formatTimeShort(stay.endsAt)}</strong> · {stay.durationLabel}
@@ -459,8 +467,9 @@ export function StayEditModal({
                   ) : (
                     <div className="grid grid-cols-2 gap-2">
                       {activeProducts.map((p) => {
-                        const outOfStock = p.stockQty <= 0;
-                        const lowStock = !outOfStock && p.stockQty <= p.minAlert;
+                        const track = p.trackStock !== false;
+                        const outOfStock = track && p.stockQty <= 0;
+                        const lowStock = track && !outOfStock && p.stockQty <= p.minAlert;
                         return (
                           <button
                             key={p.id}
@@ -482,14 +491,16 @@ export function StayEditModal({
                               </span>
                               <span
                                 className={`text-[10px] font-semibold px-1.5 py-0.5 rounded tabular-nums ${
-                                  outOfStock
+                                  !track
+                                    ? 'bg-[#F0FDF4] text-[#15803D]'
+                                    : outOfStock
                                     ? 'bg-[#FEF2F2] text-[#DC2626]'
                                     : lowStock
                                     ? 'bg-[#FFFBEB] text-[#B45309]'
                                     : 'bg-[#F1F5F9] text-[#475569]'
                                 }`}
                               >
-                                {outOfStock ? 'Rupture' : `Stock: ${p.stockQty}`}
+                                {!track ? 'Dispo' : outOfStock ? 'Rupture' : `Stock: ${p.stockQty}`}
                               </span>
                             </div>
                           </button>
@@ -539,7 +550,9 @@ export function StayEditModal({
         ) : (
           <form onSubmit={handleSaveEdit} className="p-5 space-y-3.5">
             <label className="block">
-              <span className="block text-xs font-medium text-[#374151] mb-1">Chambre (transfert possible)</span>
+              <span className="block text-xs font-medium text-[#374151] mb-1">
+                {unitFull} (transfert possible)
+              </span>
               <select
                 value={roomId}
                 onChange={(e) => setRoomId(e.target.value)}
@@ -547,7 +560,7 @@ export function StayEditModal({
               >
                 {transferableRooms.map((r) => (
                   <option key={r.id} value={r.id}>
-                    Ch. {r.number} — {r.name} {r.id === stay.roomId ? '(actuelle)' : '(libre)'}
+                    {r.unitType === 'appartement' ? 'Appart.' : 'Ch.'} {r.number} — {r.name} {r.id === stay.roomId ? '(actuelle)' : '(libre)'}
                   </option>
                 ))}
               </select>
@@ -574,7 +587,7 @@ export function StayEditModal({
               </label>
             </div>
 
-            <div className="grid grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
               <label className="block">
                 <span className="block text-xs font-medium text-[#374151] mb-1">Total (FCFA)</span>
                 <MoneyInput
@@ -584,19 +597,37 @@ export function StayEditModal({
                 />
               </label>
               <label className="block">
-                <span className="block text-xs font-medium text-[#374151] mb-1">Payé / Acompte</span>
+                <span className="flex items-center justify-between gap-1 text-xs font-medium text-[#374151] mb-1">
+                  <span>Payé</span>
+                  <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setDeposit(String(Math.max(0, Math.round(Number(amount) || 0))))}
+                      className="text-[#2563EB] hover:underline"
+                    >
+                      Tout
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeposit('0')}
+                      className="text-[#6B7280] hover:underline"
+                    >
+                      0
+                    </button>
+                  </span>
+                </span>
                 <MoneyInput
                   value={deposit}
                   onValueChange={setDeposit}
                   className="w-full h-10 px-2.5 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono text-[#111827] tabular-nums"
                 />
               </label>
-              <label className="block">
+              <label className="block col-span-2 sm:col-span-1">
                 <span className="block text-xs font-medium text-[#374151] mb-1">Paiement</span>
                 <select
                   value={paymentMethod}
                   onChange={(e) => setPaymentMethod(e.target.value as PaymentMethodSimple)}
-                  className="w-full h-10 px-2 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-xs text-[#111827]"
+                  className="w-full h-10 px-2.5 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-xs sm:text-sm text-[#111827]"
                 >
                   <option value="Espèces">Espèces</option>
                   <option value="Mobile Money">Mobile Money</option>
@@ -606,18 +637,36 @@ export function StayEditModal({
             </div>
 
             {paymentMethod === 'Mobile Money' && (
-              <label className="block">
-                <span className="block text-xs font-medium text-[#374151] mb-1">
-                  Référence transaction Mobile Money (facultatif)
-                </span>
-                <input
-                  value={paymentRef}
-                  onChange={(e) => setPaymentRef(e.target.value)}
-                  placeholder="Ex. T2410.1234"
-                  maxLength={64}
-                  className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-xs font-mono text-[#111827]"
-                />
-              </label>
+              <div className="space-y-2 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] p-2.5">
+                <div className="flex flex-wrap gap-1.5">
+                  {MOBILE_MONEY_OPERATORS.map((op) => (
+                    <button
+                      key={op}
+                      type="button"
+                      onClick={() => setPaymentDetail(op)}
+                      className={`h-8 px-2.5 rounded-lg border text-[11px] font-semibold transition-colors ${
+                        paymentDetail === op
+                          ? 'bg-[#111827] border-[#111827] text-white'
+                          : 'bg-white border-[#E5E7EB] text-[#374151]'
+                      }`}
+                    >
+                      {op}
+                    </button>
+                  ))}
+                </div>
+                <label className="block">
+                  <span className="block text-[11px] font-medium text-[#4B5563] mb-1">
+                    Référence transaction (facultatif)
+                  </span>
+                  <input
+                    value={paymentRef}
+                    onChange={(e) => setPaymentRef(e.target.value)}
+                    placeholder="Ex. T2410.1234"
+                    maxLength={64}
+                    className="w-full h-9 px-3 rounded-lg bg-white border border-[#E5E7EB] text-xs font-mono text-[#111827]"
+                  />
+                </label>
+              </div>
             )}
 
             {remaining > 0 && (

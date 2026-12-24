@@ -1223,10 +1223,10 @@ export async function submitPublicBookingRequest(
 /** Listens for incoming public client booking requests and deletes them after import. */
 export function subscribeIncomingPublicRequests(
   ownerUid: string,
-  onIncoming: (requests: SimpleReservation[]) => void
+  onIncoming: (requests: SimpleReservation[]) => void,
+  onError?: (error: unknown) => void
 ): () => void {
   const safeOwnerUid = sanitizeId(ownerUid);
-  const path = `publicHotels/${safeOwnerUid}/requests`;
   const q = query(
     collection(db, 'publicHotels', safeOwnerUid, 'requests'),
     where('hotelId', '==', safeOwnerUid),
@@ -1261,7 +1261,7 @@ export function subscribeIncomingPublicRequests(
       if (incoming.length > 0) onIncoming(incoming);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      onError?.(error);
     }
   );
 }

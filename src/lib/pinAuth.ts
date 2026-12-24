@@ -7,22 +7,22 @@ export const PIN_ROLE_META: Record<
   { label: string; displayName: string; uid: string; description: string }
 > = {
   super_admin: {
-    label: 'Direction',
-    displayName: 'Direction (PIN)',
+    label: 'Admin',
+    displayName: 'Admin',
     uid: 'pin-admin',
-    description: 'Accès complet : tableau de bord, caisse, FNE, stocks, administration et codes PIN.',
+    description: 'Accès complet : services, tarifs, caisse, suppressions, statistiques, journal, équipe, codes PIN et sauvegardes.',
   },
   reception: {
-    label: 'Réception',
-    displayName: 'Réception (PIN)',
+    label: 'Caissier',
+    displayName: 'Caissier',
     uid: 'pin-reception',
-    description: 'Arrivées, séjours, réservations, caisse, factures FNE, fidélité et stocks.',
+    description: 'Opérations & encaissement : entrées, sorties, prolongations, reçus, caisse du jour et ajout de dépenses. Sans accès aux tarifs ni aux réglages.',
   },
   menage: {
-    label: 'Ménage / Étages',
-    displayName: 'Personnel d’étage (PIN)',
+    label: 'Ménage',
+    displayName: 'Ménage',
     uid: 'pin-menage',
-    description: 'Tâches d’étage, statuts des chambres, réassort stocks et alertes internes.',
+    description: 'Statuts de nettoyage des chambres uniquement.',
   },
 };
 
@@ -147,7 +147,7 @@ export async function changeRolePin(
   const cleanAuth = authorizingPin.trim();
   const cleanNext = newPin.trim();
   if (!cleanAuth) {
-    return { ok: false, error: 'Saisissez le code PIN actuel ou celui de la Direction.' };
+    return { ok: false, error: 'Saisissez le code PIN actuel ou celui de l’Admin.' };
   }
   if (!isValidPinFormat(cleanNext)) {
     return { ok: false, error: 'Le nouveau code PIN doit contenir entre 4 et 8 chiffres.' };
@@ -163,7 +163,7 @@ export async function changeRolePin(
   if (!authorized) {
     return {
       ok: false,
-      error: `Code d’autorisation incorrect (saisissez le PIN ${PIN_ROLE_META[role].label} actuel ou le PIN Direction).`,
+      error: `Code d’autorisation incorrect (saisissez le PIN ${PIN_ROLE_META[role].label} actuel ou le PIN Admin).`,
     };
   }
 

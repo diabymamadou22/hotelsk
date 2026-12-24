@@ -1,9 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   Check,
-  Copy,
   Download,
-  FileDown,
   MessageCircle,
   Printer,
   Search,
@@ -11,7 +9,6 @@ import {
   X,
 } from 'lucide-react';
 import { exportToCsv, formatDateTime, formatFCFA, formatTimeShort } from '../../lib/format';
-import { exportActivityPdf } from '../../lib/pdfExport';
 import {
   AuditLogItem,
   ExpenseItem,
@@ -47,7 +44,6 @@ export function SimpleHistoryView({
   expenses,
   rooms,
   auditLog,
-  settings,
   nowMs,
   isManager,
   onOpenReceipt,
@@ -55,13 +51,12 @@ export function SimpleHistoryView({
   onSettleHistoryItem,
   onClear,
   onClearAuditLog,
-  onNotify,
 }: {
   history: StayHistoryItem[];
   expenses: ExpenseItem[];
   rooms: SimpleRoom[];
   auditLog: AuditLogItem[];
-  settings: SimpleSettings;
+  settings?: SimpleSettings;
   nowMs: number;
   isManager: boolean;
   onOpenReceipt: (receipt: ReceiptData) => void;
@@ -69,17 +64,18 @@ export function SimpleHistoryView({
   onSettleHistoryItem?: (id: string) => void;
   onClear: () => void;
   onClearAuditLog: () => void;
-  onNotify: (msg: string, tone?: 'ok' | 'err' | 'warn') => void;
+  onNotify?: (msg: string, tone?: 'ok' | 'err' | 'warn') => void;
 }) {
   const [subTab, setSubTab] = useState<HistorySubTab>('passages');
   const [range, setRange] = useState<DateRange>('today');
   const [serviceFilter, setServiceFilter] = useState<
-    'all' | 'chambres' | 'appartements' | 'piscine' | 'nourriture'
+    'all' | 'chambres' | 'appartements' | 'piscine'
   >('all');
   const [search, setSearch] = useState('');
   const [onlyUnpaid, setOnlyUnpaid] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
-  const [copiedSummary, setCopiedSummary] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const activeSubTab: HistorySubTab = isManager ? subTab : 'passages';
 
   const apartmentNumbers = useMemo(() => {
     const set = new Set<string>();
@@ -91,13 +87,26 @@ export function SimpleHistoryView({
 
   const classifyService = (
     h: StayHistoryItem
-  ): 'chambres' | 'appartements' | 'piscine' | 'nourriture' => {
-    if (h.roomNumber === 'REST') return 'nourriture';
+  ): 'chambres' | 'appartements' | 'piscine' | null => {
+    if (h.roomNumber === 'REST') return null;
     if (h.roomNumber === 'PISC' || h.roomNumber === 'ESP' || h.roomNumber === 'EVT') {
       return 'piscine';
     }
     if (apartmentNumbers.has(h.roomNumber)) return 'appartements';
     return 'chambres';
+  };
+
+  const buildVisitMessage = (item: StayHistoryItem) => {
+    if (
+      item.roomNumber === 'REST' ||
+      item.roomNumber === 'PISC' ||
+      item.roomNumber === 'ESP' ||
+      item.roomNumber === 'EVT'
+    ) {
+      return `Bonjour ${item.guestName}, merci pour votre visite (${formatEntryUnitLabel(item.roomNumber, item.roomName)}).`;
+    }
+    const unit = apartmentNumbers.has(item.roomNumber) ? 'Appartement' : 'Chambre';
+    return `Bonjour ${item.guestName}, merci pour votre passage en ${unit} ${item.roomNumber}.`;
   };
 
   const getServiceBadge = (h: StayHistoryItem) => {
@@ -120,11 +129,12 @@ export function SimpleHistoryView({
   };
 
   const serviceCounts = useMemo(() => {
-    const counts = { all: 0, chambres: 0, appartements: 0, piscine: 0, nourriture: 0 };
+    const counts = { all: 0, chambres: 0, appartements: 0, piscine: 0 };
     for (const h of history) {
       if (!isInRange(h.endedAt, range, nowMs)) continue;
       counts.all += 1;
-      counts[classifyService(h)] += 1;
+      const svc = classifyService(h);
+      if (svc) counts[svc] += 1;
     }
     return counts;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -166,160 +176,6 @@ export function SimpleHistoryView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [history, range, serviceFilter, search, onlyUnpaid, nowMs, apartmentNumbers]);
 
-  const filteredExpenses = useMemo(
-    () => expenses.filter((e) => isInRange(e.createdAt, range, nowMs)),
-    [expenses, range, nowMs]
-  );
-
-  // Today aggregates for daily report & active cash shift
-  const todayItems = history.filter((h) => isSameLocalDay(h.endedAt, nowMs));
-  const todayExpenses = expenses.filter((e) => isSameLocalDay(e.createdAt, nowMs));
-  const todayRevenue = todayItems.reduce((acc, h) => acc + h.amount, 0);
-  const todayExpensesTotal = todayExpenses.reduce((acc, e) => acc + e.amount, 0);
-  const todayNet = todayRevenue - todayExpensesTotal;
-
-  // Range aggregates
-  const rangeRevenue = filteredHistory.reduce((acc, h) => acc + h.amount, 0);
-  const rangeCollected = filteredHistory.reduce(
-    (acc, h) => acc + getBalanceBreakdown(h.amount, h.depositAmount).paid,
-    0
-  );
-  const rangePending = Math.max(0, rangeRevenue - rangeCollected);
-  const rangeExpensesTotal = filteredExpenses.reduce((acc, e) => acc + e.amount, 0);
-  const rangeNet = rangeRevenue - rangeExpensesTotal;
-
-  const rangeCash = filteredHistory
-    .filter((h) => !h.paymentMethod || h.paymentMethod === 'Espèces')
-    .reduce((acc, h) => acc + getBalanceBreakdown(h.amount, h.depositAmount).paid, 0);
-  const rangeMobile = filteredHistory
-    .filter((h) => h.paymentMethod === 'Mobile Money')
-    .reduce((acc, h) => acc + getBalanceBreakdown(h.amount, h.depositAmount).paid, 0);
-  const rangeCard = filteredHistory
-    .filter((h) => h.paymentMethod === 'Carte')
-    .reduce((acc, h) => acc + getBalanceBreakdown(h.amount, h.depositAmount).paid, 0);
-
-  // Top room in range
-  const topRoom = useMemo(() => {
-    const map = new Map<string, { label: string; count: number; total: number }>();
-    for (const h of filteredHistory) {
-      const key = h.roomNumber;
-      const cur = map.get(key) || { label: formatEntryUnitLabel(h.roomNumber, h.roomName), count: 0, total: 0 };
-      cur.count += 1;
-      cur.total += h.amount;
-      map.set(key, cur);
-    }
-    return Array.from(map.values()).sort((a, b) => b.total - a.total)[0] || null;
-  }, [filteredHistory]);
-
-  // Detailed payment method stats helper for Caisse
-  const computePaymentStats = (
-    sales: StayHistoryItem[],
-    exps: ExpenseItem[],
-    openingFloatVal: number
-  ) => {
-    let cashSales = 0;
-    let cashCount = 0;
-    let mobileSales = 0;
-    let mobileCount = 0;
-    let cardSales = 0;
-    let cardCount = 0;
-    let pendingDue = 0;
-    const mobileOps: Record<string, { amount: number; count: number }> = {};
-
-    for (const h of sales) {
-      const { paid, remaining } = getBalanceBreakdown(h.amount, h.depositAmount);
-      pendingDue += remaining;
-      if (h.paymentMethod === 'Mobile Money') {
-        mobileSales += paid;
-        mobileCount += 1;
-        const op = (h.paymentDetail || 'Non précisé').trim();
-        const prev = mobileOps[op] || { amount: 0, count: 0 };
-        mobileOps[op] = { amount: prev.amount + paid, count: prev.count + 1 };
-      } else if (h.paymentMethod === 'Carte') {
-        cardSales += paid;
-        cardCount += 1;
-      } else {
-        cashSales += paid;
-        cashCount += 1;
-      }
-    }
-
-    const cashExps = exps
-      .filter((e) => e.paymentMethod === 'Espèces')
-      .reduce((acc, e) => acc + e.amount, 0);
-    const mobileExps = exps
-      .filter((e) => e.paymentMethod === 'Mobile Money')
-      .reduce((acc, e) => acc + e.amount, 0);
-    const cardExps = exps
-      .filter((e) => e.paymentMethod === 'Carte')
-      .reduce((acc, e) => acc + e.amount, 0);
-
-    const totalCollected = cashSales + mobileSales + cardSales;
-    const expectedCash = openingFloatVal + cashSales - cashExps;
-    return {
-      cashSales,
-      cashCount,
-      mobileSales,
-      mobileCount,
-      cardSales,
-      cardCount,
-      cashExps,
-      mobileExps,
-      cardExps,
-      totalCollected,
-      pendingDue,
-      expectedCash,
-      mobileOps: Object.entries(mobileOps).sort((a, b) => b[1].amount - a[1].amount),
-      count: sales.length,
-    };
-  };
-
-  const todayDayKey = new Date(nowMs).toDateString();
-  const todayPaymentStats = useMemo(() => {
-    const dayItems = history.filter((h) => isSameLocalDay(h.endedAt, nowMs));
-    const dayExps = expenses.filter((e) => isSameLocalDay(e.createdAt, nowMs));
-    return computePaymentStats(dayItems, dayExps, 0);
-  }, [history, expenses, todayDayKey]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const todayCashPaid = todayPaymentStats.cashSales;
-  const todayMobilePaid = todayPaymentStats.mobileSales;
-  const todayCardPaid = todayPaymentStats.cardSales;
-
-  const todayLabel = new Date(nowMs).toLocaleDateString('fr-FR');
-  const todayMobileDetail =
-    todayPaymentStats.mobileOps.length > 0
-      ? ` (${todayPaymentStats.mobileOps.map(([op, info]) => `${op}: ${formatFCFA(info.amount)}`).join(', ')})`
-      : '';
-  const dailySummaryMsg = [
-    `Bilan du jour — ${settings.hotelName} (${todayLabel})`,
-    `Passages : ${todayItems.length}`,
-    `Espèces : ${formatFCFA(todayCashPaid)}`,
-    `Mobile Money : ${formatFCFA(todayMobilePaid)}${todayMobileDetail}`,
-    `Carte : ${formatFCFA(todayCardPaid)}`,
-    `Recettes : ${formatFCFA(todayRevenue)}`,
-    todayExpensesTotal > 0 ? `Dépenses : -${formatFCFA(todayExpensesTotal)}` : '',
-    `Bénéfice net : ${formatFCFA(todayNet)}`,
-    topRoom ? `Meilleure chambre : ${topRoom.label} (${formatFCFA(topRoom.total)})` : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
-
-  const hotelDigits = (settings.hotelPhone || '').replace(/\D/g, '');
-  const dailyWaHref =
-    hotelDigits.length >= 6
-      ? buildWhatsAppHref(settings.hotelPhone, dailySummaryMsg)
-      : `https://wa.me/?text=${encodeURIComponent(dailySummaryMsg)}`;
-
-  const handleCopySummary = async () => {
-    try {
-      await navigator.clipboard.writeText(dailySummaryMsg);
-      setCopiedSummary(true);
-      onNotify('Bilan du jour copié !');
-      setTimeout(() => setCopiedSummary(false), 2000);
-    } catch {
-      onNotify('Copie impossible sur ce navigateur.', 'err');
-    }
-  };
 
   const handleExport = () => {
     exportToCsv(
@@ -361,99 +217,57 @@ export function SimpleHistoryView({
     );
   };
 
-  const rangeLabelMap: Record<DateRange, string> = {
-    today: 'Aujourd’hui',
-    yesterday: 'Hier',
-    '7d': '7 jours',
-    '30d': '30 jours',
-    all: 'Tout',
-  };
-
-  const handleExportPdf = () => {
-    try {
-      exportActivityPdf({
-        settings,
-        periodLabel: rangeLabelMap[range],
-        history: filteredHistory,
-        expenses: filteredExpenses,
-      });
-      onNotify('Rapport PDF téléchargé.');
-    } catch {
-      onNotify('Impossible de générer le PDF.', 'err');
-    }
-  };
-
   return (
     <div className="space-y-3">
-      {/* Header */}
+      {/* Header (archives & CSV only — financial KPIs, PDF & WhatsApp live in Caisse) */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="font-display text-xl sm:text-2xl font-semibold text-[#111827] tracking-tight">
-          Historique
-        </h1>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={handleExportPdf}
-            className="h-9 px-3.5 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <FileDown className="w-3.5 h-3.5" />
-            <span>PDF</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleCopySummary}
-            className="h-9 px-3 rounded-xl bg-white border border-[#E5E7EB] text-xs font-semibold text-[#111827] hover:bg-[#F6F7F9] inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            {copiedSummary ? <Check className="w-3.5 h-3.5 text-[#059669]" /> : <Copy className="w-3.5 h-3.5" />}
-            <span>{copiedSummary ? 'Copié' : 'Copier bilan'}</span>
-          </button>
-          <a
-            href={dailyWaHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="h-9 px-3.5 rounded-xl bg-[#F0FDF4] border border-[#BBF7D0] text-xs font-semibold text-[#15803D] hover:bg-[#DCFCE7] inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <MessageCircle className="w-3.5 h-3.5" />
-            <span>Bilan WhatsApp</span>
-          </a>
-          {filteredHistory.length > 0 && (
-            <button
-              type="button"
-              onClick={handleExport}
-              className="h-9 px-3 rounded-xl bg-white border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:bg-[#F6F7F9] inline-flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>CSV</span>
-            </button>
-          )}
+        <div>
+          <h1 className="font-display text-xl sm:text-2xl font-semibold text-[#111827] tracking-tight leading-none">
+            Historique
+          </h1>
+          <p className="text-xs text-[#6B7280] mt-1">
+            Archives des passages, recherche et réimpression de reçus
+          </p>
         </div>
+        {filteredHistory.length > 0 && activeSubTab === 'passages' && (
+          <button
+            type="button"
+            onClick={handleExport}
+            className="h-9 px-3.5 rounded-xl bg-white border border-[#E5E7EB] text-xs font-semibold text-[#111827] hover:bg-[#F6F7F9] inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Exporter CSV</span>
+          </button>
+        )}
       </div>
 
-      {/* Sub-tabs: Passages / Statistiques / Journal */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 bg-[#EAECEF] rounded-xl w-fit max-w-full overflow-x-auto no-scrollbar">
-          {([
-            { id: 'passages', label: 'Passages' },
-            { id: 'stats', label: 'Statistiques' },
-            { id: 'journal', label: `Journal (${auditLog.length})` },
-          ] as const).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setSubTab(t.id)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${
-                subTab === t.id
-                  ? 'bg-white text-[#111827] shadow-xs'
-                  : 'text-[#6B7280] hover:text-[#111827]'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+      {/* Sub-tabs: Admin sees Passages / Statistiques / Journal; Caissier sees Passages only */}
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5">
+        {isManager && (
+          <div className="grid grid-cols-3 sm:flex items-center gap-1 p-1 bg-[#EAECEF] rounded-xl w-full sm:w-fit">
+            {([
+              { id: 'passages', label: 'Passages' },
+              { id: 'stats', label: 'Statistiques' },
+              { id: 'journal', label: `Journal (${auditLog.length})` },
+            ] as const).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setSubTab(t.id)}
+                className={`px-2 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold whitespace-nowrap truncate transition-all ${
+                  activeSubTab === t.id
+                    ? 'bg-white text-[#111827] shadow-xs'
+                    : 'text-[#6B7280] hover:text-[#111827]'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Date range filter */}
-        {subTab === 'passages' && (
+        {activeSubTab === 'passages' && (
           <div className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full pb-0.5">
             {([
               { id: 'today', label: 'Aujourd’hui' },
@@ -479,76 +293,8 @@ export function SimpleHistoryView({
         )}
       </div>
 
-      {/* Period Summary Strip */}
-      <div className="bg-white border border-[#E5E7EB] rounded-2xl overflow-hidden">
-        <div className="grid grid-cols-2 sm:grid-cols-4 divide-x divide-y sm:divide-y-0 divide-[#E5E7EB]">
-          <div className="p-3.5">
-            <p className="text-[11px] font-medium text-[#6B7280]">Recettes</p>
-            <p className="font-display text-xl font-bold text-[#111827] mt-0.5 tabular-nums">
-              {formatFCFA(rangeRevenue)}
-            </p>
-            <p className="text-[10px] text-[#6B7280] tabular-nums">
-              {filteredHistory.length} passage{filteredHistory.length > 1 ? 's' : ''}
-            </p>
-          </div>
-          <div className="p-3.5">
-            <p className="text-[11px] font-medium text-[#6B7280]">Dépenses</p>
-            <p className="font-display text-xl font-bold text-[#DC2626] mt-0.5 tabular-nums">
-              -{formatFCFA(rangeExpensesTotal)}
-            </p>
-            <p className="text-[10px] text-[#6B7280] tabular-nums">
-              {filteredExpenses.length} sortie{filteredExpenses.length > 1 ? 's' : ''}
-            </p>
-          </div>
-          <div className="p-3.5">
-            <p className="text-[11px] font-medium text-[#6B7280]">Bénéfice net</p>
-            <p
-              className={`font-display text-xl font-bold mt-0.5 tabular-nums ${
-                rangeNet >= 0 ? 'text-[#059669]' : 'text-[#DC2626]'
-              }`}
-            >
-              {formatFCFA(rangeNet)}
-            </p>
-            {rangePending > 0 && (
-              <p className="text-[10px] font-semibold text-[#D97706] tabular-nums">
-                Reste dû : {formatFCFA(rangePending)}
-              </p>
-            )}
-          </div>
-          <div className="p-3.5">
-            <p className="text-[11px] font-medium text-[#6B7280]">Meilleure chambre</p>
-            <p className="font-display text-lg font-bold text-[#111827] mt-0.5 truncate">
-              {topRoom ? topRoom.label : '—'}
-            </p>
-            <p className="text-[10px] text-[#6B7280] tabular-nums">
-              {topRoom ? `${topRoom.count} séjour(s) · ${formatFCFA(topRoom.total)}` : 'Aucune donnée'}
-            </p>
-          </div>
-        </div>
-        <div className="grid grid-cols-3 divide-x divide-[#F1F5F9] border-t border-[#E5E7EB] bg-[#F9FAFB] text-xs">
-          <div className="px-4 py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5">
-            <span className="text-[#6B7280]">Espèces</span>
-            <span className="font-mono font-semibold text-[#111827] tabular-nums">
-              {formatFCFA(rangeCash)}
-            </span>
-          </div>
-          <div className="px-4 py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5">
-            <span className="text-[#6B7280]">Mobile Money</span>
-            <span className="font-mono font-semibold text-[#111827] tabular-nums">
-              {formatFCFA(rangeMobile)}
-            </span>
-          </div>
-          <div className="px-4 py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5">
-            <span className="text-[#6B7280]">Carte</span>
-            <span className="font-mono font-semibold text-[#111827] tabular-nums">
-              {formatFCFA(rangeCard)}
-            </span>
-          </div>
-        </div>
-      </div>
-
       {/* PASSAGES TAB */}
-      {subTab === 'passages' && (
+      {activeSubTab === 'passages' && (
         <div className="space-y-3">
           {/* Service filter chips */}
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 -mx-3 px-3 sm:mx-0 sm:px-0">
@@ -557,7 +303,6 @@ export function SimpleHistoryView({
               { id: 'chambres', label: 'Chambres', activeCls: 'bg-[#2563EB] border-[#2563EB] text-white' },
               { id: 'appartements', label: 'Appart.', activeCls: 'bg-[#16A34A] border-[#16A34A] text-white' },
               { id: 'piscine', label: 'Piscine & Espace', activeCls: 'bg-[#0891B2] border-[#0891B2] text-white' },
-              { id: 'nourriture', label: 'Nourriture', activeCls: 'bg-[#EA580C] border-[#EA580C] text-white' },
             ] as const).map((s) => (
               <button
                 key={s.id}
@@ -577,14 +322,14 @@ export function SimpleHistoryView({
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 min-w-[200px]">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+            <div className="relative w-full sm:flex-1 sm:min-w-[200px]">
               <Search className="w-4 h-4 text-[#9CA3AF] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Rechercher client, chambre, reçu ou réf. paiement…"
+                placeholder="Client, chambre, reçu ou réf. paiement…"
                 className="w-full h-10 pl-9 pr-9 rounded-xl bg-white border border-[#E5E7EB] text-xs sm:text-sm text-[#111827] focus:border-[#2563EB]"
               />
               {search && (
@@ -598,52 +343,54 @@ export function SimpleHistoryView({
                 </button>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => setOnlyUnpaid((prev) => !prev)}
-              className={`h-10 px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
-                onlyUnpaid
-                  ? 'bg-[#DC2626] border-[#DC2626] text-white'
-                  : unpaidCount > 0
-                  ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C] hover:bg-[#FEE2E2]'
-                  : 'bg-white border-[#E5E7EB] text-[#6B7280] hover:text-[#111827]'
-              }`}
-            >
-              <span>Restes à payer</span>
-              <span className="font-mono tabular-nums">({unpaidCount})</span>
-            </button>
-            {isManager && history.length > 0 && (
-              confirmClear ? (
-                <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-2 w-full sm:w-auto">
+              <button
+                type="button"
+                onClick={() => setOnlyUnpaid((prev) => !prev)}
+                className={`flex-1 sm:flex-none h-10 px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
+                  onlyUnpaid
+                    ? 'bg-[#DC2626] border-[#DC2626] text-white'
+                    : unpaidCount > 0
+                    ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C] hover:bg-[#FEE2E2]'
+                    : 'bg-white border-[#E5E7EB] text-[#6B7280] hover:text-[#111827]'
+                }`}
+              >
+                <span>Restes à payer</span>
+                <span className="font-mono tabular-nums">({unpaidCount})</span>
+              </button>
+              {isManager && history.length > 0 && (
+                confirmClear ? (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClear();
+                        setConfirmClear(false);
+                      }}
+                      className="h-10 px-3 rounded-xl bg-[#DC2626] text-white text-xs font-semibold whitespace-nowrap"
+                    >
+                      Tout vider
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClear(false)}
+                      className="h-10 px-3 rounded-xl bg-white border border-[#E5E7EB] text-xs text-[#6B7280]"
+                    >
+                      Annuler
+                    </button>
+                  </div>
+                ) : (
                   <button
                     type="button"
-                    onClick={() => {
-                      onClear();
-                      setConfirmClear(false);
-                    }}
-                    className="h-10 px-3 rounded-xl bg-[#DC2626] text-white text-xs font-semibold"
+                    onClick={() => setConfirmClear(true)}
+                    className="h-10 px-3.5 rounded-xl bg-white border border-[#E5E7EB] text-xs font-medium text-[#DC2626] hover:bg-[#FEF2F2] inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
                   >
-                    Tout vider
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Vider</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClear(false)}
-                    className="h-10 px-3 rounded-xl bg-white border border-[#E5E7EB] text-xs text-[#6B7280]"
-                  >
-                    Annuler
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmClear(true)}
-                  className="h-10 px-3.5 rounded-xl bg-white border border-[#E5E7EB] text-xs font-medium text-[#DC2626] hover:bg-[#FEF2F2] inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Vider</span>
-                </button>
-              )
-            )}
+                )
+              )}
+            </div>
           </div>
 
           {filteredHistory.length === 0 ? (
@@ -733,31 +480,28 @@ export function SimpleHistoryView({
                           )}
                         </div>
                       </div>
-                      <div className="flex items-center gap-2 pt-1 border-t border-[#F1F5F9]">
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-[#F1F5F9]">
                         <button
                           type="button"
                           onClick={openItemReceipt}
-                          className="flex-1 h-10 px-3 rounded-xl border border-[#E5E7EB] bg-white hover:bg-[#F6F7F9] text-xs font-semibold text-[#111827] inline-flex items-center justify-center gap-1.5"
+                          className="flex-1 min-w-[92px] h-10 px-2.5 rounded-xl border border-[#E5E7EB] bg-white hover:bg-[#F6F7F9] text-xs font-semibold text-[#111827] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                         >
-                          <Printer className="w-4 h-4" />
+                          <Printer className="w-3.5 h-3.5 shrink-0" />
                           <span>Reçu</span>
                         </button>
                         {remaining > 0 && onSettleHistoryItem && (
                           <button
                             type="button"
                             onClick={() => onSettleHistoryItem(item.id)}
-                            className="flex-1 h-10 px-3 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold inline-flex items-center justify-center gap-1"
+                            className="flex-1 min-w-[104px] h-10 px-2.5 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap"
                           >
-                            <Check className="w-4 h-4" />
+                            <Check className="w-3.5 h-3.5 shrink-0" />
                             <span>Encaisser</span>
                           </button>
                         )}
                         {item.guestPhone && (
                           <a
-                            href={buildWhatsAppHref(
-                              item.guestPhone,
-                              `Bonjour ${item.guestName}, merci pour votre passage en Chambre ${item.roomNumber}.`
-                            )}
+                            href={buildWhatsAppHref(item.guestPhone, buildVisitMessage(item))}
                             target="_blank"
                             rel="noopener noreferrer"
                             aria-label={`WhatsApp ${item.guestPhone}`}
@@ -766,16 +510,37 @@ export function SimpleHistoryView({
                             <MessageCircle className="w-4 h-4" />
                           </a>
                         )}
-                        {isManager && (
-                          <button
-                            type="button"
-                            onClick={() => onDeleteHistoryItem(item.id)}
-                            aria-label="Supprimer cette ligne"
-                            className="w-10 h-10 rounded-xl border border-transparent hover:border-[#FECACA] hover:bg-[#FEF2F2] text-[#9CA3AF] hover:text-[#DC2626] flex items-center justify-center shrink-0"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
+                        {isManager &&
+                          (confirmDeleteId === item.id ? (
+                            <div className="inline-flex items-center gap-1 shrink-0 ml-auto">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onDeleteHistoryItem(item.id);
+                                  setConfirmDeleteId(null);
+                                }}
+                                className="h-10 px-2.5 rounded-xl bg-[#DC2626] text-white text-xs font-semibold"
+                              >
+                                Oui
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="h-10 px-2.5 rounded-xl border border-[#E5E7EB] bg-white text-xs text-[#6B7280]"
+                              >
+                                Non
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(item.id)}
+                              aria-label="Supprimer cette ligne"
+                              className="w-10 h-10 rounded-xl border border-transparent hover:border-[#FECACA] hover:bg-[#FEF2F2] text-[#9CA3AF] hover:text-[#DC2626] flex items-center justify-center shrink-0"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          ))}
                       </div>
                     </article>
                   );
@@ -835,15 +600,7 @@ export function SimpleHistoryView({
                             <span className="text-xs sm:text-sm">{item.guestName}</span>
                             {item.guestPhone && (
                               <a
-                                href={buildWhatsAppHref(
-                                  item.guestPhone,
-                                  item.roomNumber === 'REST' ||
-                                    item.roomNumber === 'PISC' ||
-                                    item.roomNumber === 'ESP' ||
-                                    item.roomNumber === 'EVT'
-                                    ? `Bonjour ${item.guestName}, merci pour votre visite (${formatEntryUnitLabel(item.roomNumber, item.roomName)}).`
-                                    : `Bonjour ${item.guestName}, merci pour votre passage en Chambre ${item.roomNumber}.`
-                                )}
+                                href={buildWhatsAppHref(item.guestPhone, buildVisitMessage(item))}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 title={`WhatsApp ${item.guestPhone}`}
@@ -924,16 +681,37 @@ export function SimpleHistoryView({
                                 <span>Encaisser</span>
                               </button>
                             )}
-                            {isManager && (
-                              <button
-                                type="button"
-                                onClick={() => onDeleteHistoryItem(item.id)}
-                                title="Supprimer cette ligne"
-                                className="w-8 h-8 rounded-lg border border-transparent hover:border-[#FECACA] hover:bg-[#FEF2F2] inline-flex items-center justify-center text-[#9CA3AF] hover:text-[#DC2626]"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
+                            {isManager &&
+                              (confirmDeleteId === item.id ? (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onDeleteHistoryItem(item.id);
+                                      setConfirmDeleteId(null);
+                                    }}
+                                    className="h-8 px-2 rounded-lg bg-[#DC2626] text-white text-[11px] font-semibold"
+                                  >
+                                    Oui
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(null)}
+                                    className="h-8 px-2 rounded-lg border border-[#E5E7EB] bg-white text-[11px] text-[#6B7280]"
+                                  >
+                                    Non
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(item.id)}
+                                  title="Supprimer cette ligne"
+                                  className="w-8 h-8 rounded-lg border border-transparent hover:border-[#FECACA] hover:bg-[#FEF2F2] inline-flex items-center justify-center text-[#9CA3AF] hover:text-[#DC2626]"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              ))}
                           </div>
                         </td>
                       </tr>
@@ -947,13 +725,11 @@ export function SimpleHistoryView({
         </div>
       )}
 
-      {/* Dépenses et Caisse sont désormais dans l’onglet dédié Caisse */}
-
-      {subTab === 'stats' && (
+      {isManager && activeSubTab === 'stats' && (
         <StatisticsPanel history={history} expenses={expenses} rooms={rooms} nowMs={nowMs} />
       )}
 
-      {subTab === 'journal' && (
+      {isManager && activeSubTab === 'journal' && (
         <AuditLogPanel entries={auditLog} isManager={isManager} onClear={onClearAuditLog} />
       )}
     </div>

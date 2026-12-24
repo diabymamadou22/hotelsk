@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, FileDown, MessageCircle, Plus, Printer, Trash2 } from 'lucide-react';
-import { formatFCFA, formatTimeShort, safeId } from '../../lib/format';
+import { ChevronDown, ChevronUp, ClipboardCheck, FileDown, MessageCircle, Plus, Printer, Trash2 } from 'lucide-react';
+import { formatDateTime, formatFCFA, formatTimeShort, safeId } from '../../lib/format';
 import { exportCashRegisterPdf } from '../../lib/pdfExport';
 import {
   ActiveStay,
+  CashShift,
   EXPENSE_CATEGORIES,
   ExpenseCategory,
   ExpenseItem,
@@ -21,14 +22,13 @@ import { ReceiptData } from './SimpleReceiptModal';
 import { MoneyInput } from './MoneyInput';
 
 type CashRange = 'today' | 'yesterday' | '7d' | '30d' | 'all';
-type ModuleFilter = 'all' | 'chambres' | 'appartements' | 'piscine' | 'nourriture';
+type ModuleFilter = 'all' | 'chambres' | 'appartements' | 'piscine';
 
 const MODULE_LABELS: Record<ModuleFilter, string> = {
   all: 'Tout',
   chambres: 'Chambres',
   appartements: 'Appart.',
   piscine: 'Piscine & Espace',
-  nourriture: 'Nourriture',
 };
 
 const MODULE_ACTIVE_STYLES: Record<ModuleFilter, string> = {
@@ -36,14 +36,12 @@ const MODULE_ACTIVE_STYLES: Record<ModuleFilter, string> = {
   chambres: 'bg-[#2563EB] border-[#2563EB] text-white',
   appartements: 'bg-[#16A34A] border-[#16A34A] text-white',
   piscine: 'bg-[#0891B2] border-[#0891B2] text-white',
-  nourriture: 'bg-[#EA580C] border-[#EA580C] text-white',
 };
 
 const MODULE_BADGE_STYLES: Record<Exclude<ModuleFilter, 'all'>, { label: string; cls: string }> = {
   chambres: { label: 'Chambre', cls: 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]' },
   appartements: { label: 'Appart.', cls: 'bg-[#F0FDF4] text-[#15803D] border-[#BBF7D0]' },
   piscine: { label: 'Piscine / Espace', cls: 'bg-[#ECFEFF] text-[#0E7490] border-[#A5F3FC]' },
-  nourriture: { label: 'Restaurant', cls: 'bg-[#FFF7ED] text-[#C2410C] border-[#FED7AA]' },
 };
 
 const RANGE_LABELS: Record<CashRange, string> = {
@@ -77,6 +75,7 @@ export function CashRegisterView({
   history,
   activeStays,
   expenses,
+  cashShifts = [],
   rooms,
   settings,
   nowMs,
@@ -84,6 +83,8 @@ export function CashRegisterView({
   activeCashierName,
   onAddExpense,
   onDeleteExpense,
+  onSaveCashShift,
+  onDeleteCashShift,
   onSettleHistoryItem,
   onOpenReceipt,
   onNotify,
@@ -91,6 +92,7 @@ export function CashRegisterView({
   history: StayHistoryItem[];
   activeStays: ActiveStay[];
   expenses: ExpenseItem[];
+  cashShifts?: CashShift[];
   rooms?: SimpleRoom[];
   settings: SimpleSettings;
   nowMs: number;
@@ -98,6 +100,8 @@ export function CashRegisterView({
   activeCashierName: string;
   onAddExpense: (item: ExpenseItem) => void;
   onDeleteExpense: (id: string) => void;
+  onSaveCashShift?: (shift: CashShift) => void;
+  onDeleteCashShift?: (id: string) => void;
   onSettleHistoryItem: (id: string) => void;
   onOpenReceipt: (receipt: ReceiptData) => void;
   onNotify: (msg: string, tone?: 'ok' | 'err' | 'warn') => void;
@@ -112,6 +116,14 @@ export function CashRegisterView({
   const [expCat, setExpCat] = useState<ExpenseCategory>('Ménage');
   const [expAmount, setExpAmount] = useState('');
   const [expMethod, setExpMethod] = useState<PaymentMethodSimple>('Espèces');
+  const [confirmDeleteExpId, setConfirmDeleteExpId] = useState<string | null>(null);
+
+  // Cash shift closing (comptage espèces & écart auto)
+  const [showShiftPanel, setShowShiftPanel] = useState(false);
+  const [openingFloat, setOpeningFloat] = useState('0');
+  const [countedCash, setCountedCash] = useState('');
+  const [shiftNotes, setShiftNotes] = useState('');
+  const [confirmDeleteShiftId, setConfirmDeleteShiftId] = useState<string | null>(null);
 
   const apartmentNumbers = useMemo(() => {
     const set = new Set<string>();
@@ -121,11 +133,11 @@ export function CashRegisterView({
     return set;
   }, [rooms]);
 
-  const classifyModule = (h: StayHistoryItem): Exclude<ModuleFilter, 'all'> => {
+  const classifyModule = (h: StayHistoryItem): Exclude<ModuleFilter, 'all'> | null => {
     if (h.roomNumber === 'PISC' || h.roomNumber === 'ESP' || h.roomNumber === 'EVT') {
       return 'piscine';
     }
-    if (h.roomNumber === 'REST') return 'nourriture';
+    if (h.roomNumber === 'REST') return null;
     if (apartmentNumbers.has(h.roomNumber)) return 'appartements';
     return 'chambres';
   };
@@ -140,17 +152,16 @@ export function CashRegisterView({
       chambres: 0,
       appartements: 0,
       piscine: 0,
-      nourriture: 0,
     };
     const counts: Record<ModuleFilter, number> = {
       all: rangeSales.length,
       chambres: 0,
       appartements: 0,
       piscine: 0,
-      nourriture: 0,
     };
     for (const h of rangeSales) {
       const key = classifyModule(h);
+      if (!key) continue;
       counts[key] += 1;
       totals[key] += getBalanceBreakdown(h.amount, h.depositAmount).paid;
     }
@@ -241,7 +252,6 @@ export function CashRegisterView({
           `Chambres : ${formatFCFA(moduleTotals.totals.chambres)} (${moduleCounts.chambres})`,
           `Appartements : ${formatFCFA(moduleTotals.totals.appartements)} (${moduleCounts.appartements})`,
           `Piscine & Espace : ${formatFCFA(moduleTotals.totals.piscine)} (${moduleCounts.piscine})`,
-          `Restaurant : ${formatFCFA(moduleTotals.totals.nourriture)} (${moduleCounts.nourriture})`,
         ]
       : []),
     `Encaissements : ${filteredSales.length}`,
@@ -303,35 +313,114 @@ export function CashRegisterView({
     onNotify(`Dépense enregistrée (-${formatFCFA(num)}).`);
   };
 
+  // Shift reconciliation always uses ALL services for today so drawer cash matches reality
+  const shiftCalc = useMemo(() => {
+    let cashSalesTotal = 0;
+    let mobileMoneyTotal = 0;
+    let cardTotal = 0;
+    const mobileBreakdown: Record<string, number> = {};
+    for (const h of history) {
+      if (!isSameLocalDay(h.endedAt, nowMs)) continue;
+      const paid = getBalanceBreakdown(h.amount, h.depositAmount).paid;
+      if (h.paymentMethod === 'Mobile Money') {
+        mobileMoneyTotal += paid;
+        const op = (h.paymentDetail || 'Non précisé').trim();
+        mobileBreakdown[op] = (mobileBreakdown[op] || 0) + paid;
+      } else if (h.paymentMethod === 'Carte') {
+        cardTotal += paid;
+      } else {
+        cashSalesTotal += paid;
+      }
+    }
+    const expensesCashTotal = expenses
+      .filter((e) => isSameLocalDay(e.createdAt, nowMs) && e.paymentMethod === 'Espèces')
+      .reduce((acc, e) => acc + e.amount, 0);
+    const floatVal = Math.max(0, Math.round(Number(openingFloat) || 0));
+    const expectedCash = floatVal + cashSalesTotal - expensesCashTotal;
+    const hasCounted = countedCash.trim() !== '';
+    const countedVal = hasCounted ? Math.max(0, Math.round(Number(countedCash) || 0)) : expectedCash;
+    const difference = countedVal - expectedCash;
+    return {
+      cashSalesTotal,
+      mobileMoneyTotal,
+      cardTotal,
+      mobileBreakdown,
+      expensesCashTotal,
+      floatVal,
+      expectedCash,
+      hasCounted,
+      countedVal,
+      difference,
+    };
+  }, [history, expenses, nowMs, openingFloat, countedCash]);
+
+  const handleCloseShiftSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveCashShift) return;
+    if (!shiftCalc.hasCounted) {
+      onNotify('Saisissez le montant d’espèces compté dans la caisse.', 'warn');
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const newShift: CashShift = {
+      id: safeId('shift'),
+      openedBy: activeCashierName,
+      openedAt: nowIso,
+      closedAt: nowIso,
+      openingFloat: shiftCalc.floatVal,
+      expectedCash: shiftCalc.expectedCash,
+      countedCash: shiftCalc.countedVal,
+      difference: shiftCalc.difference,
+      cashSalesTotal: shiftCalc.cashSalesTotal,
+      mobileMoneyTotal: shiftCalc.mobileMoneyTotal,
+      cardTotal: shiftCalc.cardTotal,
+      expensesCashTotal: shiftCalc.expensesCashTotal,
+      mobileBreakdown: shiftCalc.mobileBreakdown,
+      ...(shiftNotes.trim() ? { notes: shiftNotes.trim() } : {}),
+      status: 'cloturee',
+    };
+    onSaveCashShift(newShift);
+    setCountedCash('');
+    setShiftNotes('');
+    setShowShiftPanel(false);
+    const diffLabel =
+      newShift.difference === 0
+        ? 'écart nul'
+        : (newShift.difference || 0) > 0
+        ? `surplus +${formatFCFA(newShift.difference || 0)}`
+        : `manquant -${formatFCFA(Math.abs(newShift.difference || 0))}`;
+    onNotify(`Clôture enregistrée (${diffLabel}).`);
+  };
+
   return (
     <div className="space-y-4">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div>
           <h1 className="font-display text-xl sm:text-2xl font-semibold text-[#111827] tracking-tight leading-none">
-            Caisse & Recettes
+            Caisse &amp; Recettes
           </h1>
           <p className="text-xs text-[#6B7280] mt-1">
-            Suivi direct des recettes obtenues, dépenses et soldes à encaisser
+            Recettes obtenues, dépenses et soldes à encaisser
           </p>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0 w-full sm:w-auto">
           <button
             type="button"
             onClick={handleExportPdf}
-            className="h-9 px-3.5 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5 whitespace-nowrap"
+            className="h-10 sm:h-9 px-3.5 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
           >
-            <FileDown className="w-3.5 h-3.5" />
+            <FileDown className="w-3.5 h-3.5 shrink-0" />
             <span>Exporter PDF</span>
           </button>
           <a
             href={waHref}
             target="_blank"
             rel="noopener noreferrer"
-            className="h-9 px-3 rounded-xl bg-[#F0FDF4] border border-[#BBF7D0] text-xs font-semibold text-[#15803D] hover:bg-[#DCFCE7] inline-flex items-center gap-1.5 whitespace-nowrap"
+            className="h-10 sm:h-9 px-3 rounded-xl bg-[#F0FDF4] border border-[#BBF7D0] text-xs font-semibold text-[#15803D] hover:bg-[#DCFCE7] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
           >
-            <MessageCircle className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">WhatsApp</span>
+            <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+            <span>WhatsApp</span>
           </a>
         </div>
       </div>
@@ -356,7 +445,7 @@ export function CashRegisterView({
 
       {/* Module filter strip */}
       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 -mx-3 px-3 sm:mx-0 sm:px-0">
-        {(['all', 'chambres', 'appartements', 'piscine', 'nourriture'] as const).map((m) => (
+        {(['all', 'chambres', 'appartements', 'piscine'] as const).map((m) => (
           <button
             key={m}
             type="button"
@@ -375,13 +464,12 @@ export function CashRegisterView({
         ))}
       </div>
 
-      {/* Bilan séparé par service (tap to filter) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+      {/* Bilan séparé par service (tap to filter — uniform rows on phones) */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
         {([
           { id: 'chambres' as const, label: 'Chambres', bar: 'bg-[#2563EB]', activeBorder: 'border-[#2563EB] ring-1 ring-[#2563EB]/20', text: 'text-[#1D4ED8]' },
           { id: 'appartements' as const, label: 'Appartements', bar: 'bg-[#16A34A]', activeBorder: 'border-[#16A34A] ring-1 ring-[#16A34A]/20', text: 'text-[#15803D]' },
           { id: 'piscine' as const, label: 'Piscine & Espace', bar: 'bg-[#0891B2]', activeBorder: 'border-[#0891B2] ring-1 ring-[#0891B2]/20', text: 'text-[#0E7490]' },
-          { id: 'nourriture' as const, label: 'Restaurant', bar: 'bg-[#EA580C]', activeBorder: 'border-[#EA580C] ring-1 ring-[#EA580C]/20', text: 'text-[#C2410C]' },
         ]).map((svc) => {
           const isSelected = moduleFilter === svc.id;
           return (
@@ -389,20 +477,20 @@ export function CashRegisterView({
               key={svc.id}
               type="button"
               onClick={() => setModuleFilter((prev) => (prev === svc.id ? 'all' : svc.id))}
-              className={`relative overflow-hidden bg-white border rounded-xl px-3 py-2.5 text-left tap-press ${
+              className={`relative overflow-hidden bg-white border rounded-xl px-3.5 py-2.5 text-left tap-press flex items-center justify-between sm:block gap-2 ${
                 isSelected ? svc.activeBorder : 'border-[#E5E7EB] hover:border-[#CBD5E1]'
               }`}
             >
-              <span className={`absolute top-0 left-0 right-0 h-0.5 ${svc.bar}`} />
-              <div className="flex items-center justify-between gap-1">
-                <span className={`text-[11px] font-semibold truncate ${svc.text}`}>
+              <span className={`absolute top-0 left-0 bottom-0 w-1 sm:w-auto sm:bottom-auto sm:right-0 sm:h-0.5 ${svc.bar}`} />
+              <div className="flex items-center sm:justify-between gap-2 pl-1 sm:pl-0 min-w-0">
+                <span className={`text-xs sm:text-[11px] font-semibold truncate ${svc.text}`}>
                   {svc.label}
                 </span>
-                <span className="text-[10px] font-medium text-[#6B7280] tabular-nums shrink-0">
-                  {moduleCounts[svc.id]}
+                <span className="text-[11px] sm:text-[10px] font-medium text-[#6B7280] tabular-nums shrink-0">
+                  {moduleCounts[svc.id]} vente{moduleCounts[svc.id] > 1 ? 's' : ''}
                 </span>
               </div>
-              <p className="font-mono text-sm sm:text-base font-bold text-[#111827] mt-0.5 tabular-nums truncate">
+              <p className="font-mono text-sm sm:text-base font-bold text-[#111827] sm:mt-0.5 tabular-nums whitespace-nowrap shrink-0">
                 {formatFCFA(moduleTotals.totals[svc.id])}
               </p>
             </button>
@@ -413,50 +501,67 @@ export function CashRegisterView({
       {/* KPI Strip */}
       <div className="bg-white border border-[#E5E7EB] rounded-2xl overflow-hidden">
         <div className="grid grid-cols-2 sm:grid-cols-4 divide-x divide-y sm:divide-y-0 divide-[#E5E7EB]">
-          <div className="p-3.5">
-            <p className="text-[11px] font-medium text-[#6B7280]">Total encaissé</p>
-            <p className="font-mono text-lg sm:text-xl font-bold text-[#059669] mt-0.5 tabular-nums">
+          <div className="p-3 sm:p-3.5 min-w-0">
+            <p className="text-[11px] font-medium text-[#6B7280] truncate">Total encaissé</p>
+            <p className="font-mono text-sm sm:text-xl font-bold text-[#059669] mt-0.5 tabular-nums whitespace-nowrap truncate">
               {formatFCFA(math.totalCollected)}
             </p>
-            <p className="text-[11px] text-[#6B7280] tabular-nums">
+            <p className="text-[10px] sm:text-[11px] text-[#6B7280] tabular-nums truncate">
               {filteredSales.length} encaissement{filteredSales.length > 1 ? 's' : ''}
             </p>
           </div>
-          <div className="p-3.5">
-            <p className="text-[11px] font-medium text-[#6B7280]">Dépenses / sorties</p>
-            <p className="font-mono text-lg sm:text-xl font-bold text-[#DC2626] mt-0.5 tabular-nums">
+          <div className="p-3 sm:p-3.5 min-w-0">
+            <p className="text-[11px] font-medium text-[#6B7280] truncate">
+              {moduleFilter === 'all' ? 'Dépenses / sorties' : 'Dépenses hôtel'}
+            </p>
+            <p className="font-mono text-sm sm:text-xl font-bold text-[#DC2626] mt-0.5 tabular-nums whitespace-nowrap truncate">
               -{formatFCFA(math.totalExps)}
             </p>
-            <p className="text-[11px] text-[#6B7280] tabular-nums">
+            <p className="text-[10px] sm:text-[11px] text-[#6B7280] tabular-nums truncate">
               {filteredExpenses.length} sortie{filteredExpenses.length > 1 ? 's' : ''}
             </p>
           </div>
-          <div className="p-3.5">
-            <p className="text-[11px] font-medium text-[#6B7280]">Solde net</p>
+          <div className="p-3 sm:p-3.5 min-w-0">
+            <p className="text-[11px] font-medium text-[#6B7280] truncate">
+              {moduleFilter === 'all' ? 'Solde net' : 'Recettes service'}
+            </p>
             <p
-              className={`font-mono text-lg sm:text-xl font-bold mt-0.5 tabular-nums ${
-                math.netTotal >= 0 ? 'text-[#111827]' : 'text-[#DC2626]'
+              className={`font-mono text-sm sm:text-xl font-bold mt-0.5 tabular-nums whitespace-nowrap truncate ${
+                moduleFilter === 'all'
+                  ? math.netTotal >= 0
+                    ? 'text-[#111827]'
+                    : 'text-[#DC2626]'
+                  : 'text-[#111827]'
               }`}
             >
-              {formatFCFA(math.netTotal)}
+              {formatFCFA(moduleFilter === 'all' ? math.netTotal : math.totalCollected)}
             </p>
-            <p className="text-[11px] text-[#6B7280]">{periodLabel}</p>
+            <p className="text-[10px] sm:text-[11px] text-[#6B7280] truncate">
+              {moduleFilter === 'all'
+                ? periodLabel
+                : `Net hôtel : ${formatFCFA(
+                    moduleTotals.totals.chambres +
+                      moduleTotals.totals.appartements +
+                      moduleTotals.totals.piscine -
+                      math.totalExps
+                  )}`}
+            </p>
           </div>
-          <div className="p-3.5">
-            <p className="text-[11px] font-medium text-[#6B7280]">Reste à encaisser</p>
+          <div className="p-3 sm:p-3.5 min-w-0">
+            <p className="text-[11px] font-medium text-[#6B7280] truncate">Reste à encaisser</p>
             <p
-              className={`font-mono text-lg sm:text-xl font-bold mt-0.5 tabular-nums ${
+              className={`font-mono text-sm sm:text-xl font-bold mt-0.5 tabular-nums whitespace-nowrap truncate ${
                 math.pendingDue > 0 ? 'text-[#B45309]' : 'text-[#111827]'
               }`}
             >
               {formatFCFA(math.pendingDue)}
             </p>
-            <p className="text-[11px] text-[#6B7280] tabular-nums">
+            <p className="text-[10px] sm:text-[11px] text-[#6B7280] tabular-nums truncate">
               {math.unpaidCount > 0
-                ? `${math.unpaidCount} séjour(s) impayé(s)`
+                ? `${math.unpaidCount} impayé(s)`
                 : activeDepositsTotal > 0
                 ? `En cours : ${formatFCFA(activeDepositsTotal)}`
-                : 'Aucun solde en attente'}
+                : 'Aucun solde'}
             </p>
           </div>
         </div>
@@ -571,11 +676,13 @@ export function CashRegisterView({
               {visibleSales.map((h) => {
                 const { paid, remaining } = getBalanceBreakdown(h.amount, h.depositAmount);
                 const svcKey = classifyModule(h);
-                const svcBadge = MODULE_BADGE_STYLES[svcKey];
+                const svcBadge = svcKey
+                  ? MODULE_BADGE_STYLES[svcKey]
+                  : { label: 'Archive', cls: 'bg-[#F3F4F6] text-[#4B5563] border-[#E5E7EB]' };
                 return (
                   <div
                     key={h.id}
-                    className="px-4 py-3 flex items-center justify-between gap-3 text-xs hover:bg-[#F9FAFB]"
+                    className="px-3.5 sm:px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs hover:bg-[#F9FAFB]"
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 min-w-0">
@@ -593,55 +700,60 @@ export function CashRegisterView({
                         {h.paymentRef ? ` · Réf ${h.paymentRef}` : ''}
                       </p>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <div className="text-right tabular-nums">
-                        <p className="font-mono font-bold text-[#111827]">{formatFCFA(paid)}</p>
+                    <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-1 sm:pt-0 border-t sm:border-t-0 border-[#F1F5F9]">
+                      <div className="text-left sm:text-right tabular-nums">
+                        <p className="font-mono text-sm sm:text-xs font-bold text-[#111827] whitespace-nowrap">
+                          {formatFCFA(paid)}
+                        </p>
                         {remaining > 0 && (
-                          <p className="text-[10px] font-semibold text-[#B45309]">
+                          <p className="text-[10px] font-semibold text-[#B45309] whitespace-nowrap">
                             Reste {formatFCFA(remaining)}
                           </p>
                         )}
                       </div>
-                      {remaining > 0 && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {remaining > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => onSettleHistoryItem(h.id)}
+                            className="h-9 sm:h-8 px-3 sm:px-2.5 rounded-lg bg-[#059669] text-white text-[11px] font-semibold hover:bg-[#047857] whitespace-nowrap"
+                          >
+                            Encaisser
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => onSettleHistoryItem(h.id)}
-                          className="h-9 sm:h-8 px-3 sm:px-2.5 rounded-lg bg-[#059669] text-white text-[11px] font-semibold hover:bg-[#047857] whitespace-nowrap"
+                          onClick={() =>
+                            onOpenReceipt({
+                              receiptNumber: h.receiptNumber || h.id.slice(-6).toUpperCase(),
+                              roomNumber: h.roomNumber,
+                              roomName: h.roomName,
+                              guestName: h.guestName,
+                              guestPhone: h.guestPhone,
+                              durationLabel: h.durationLabel,
+                              startedAt: h.startedAt,
+                              endedAt: h.endedAt,
+                              amount: h.amount,
+                              depositAmount: h.depositAmount,
+                              paymentMethod: h.paymentMethod,
+                              paymentDetail: h.paymentDetail,
+                              paymentRef: h.paymentRef,
+                              fneReference: h.fneReference,
+                              fneInvoiceType: h.fneInvoiceType,
+                              clientNcc: h.clientNcc,
+                              cashierName: h.cashierName,
+                              statusLabel: 'Terminé',
+                              extras: h.consumptions,
+                            })
+                          }
+                          title="Voir / imprimer le reçu"
+                          aria-label="Voir le reçu"
+                          className="h-9 px-2.5 sm:px-0 sm:w-8 sm:h-8 rounded-lg border border-[#E5E7EB] bg-white hover:bg-[#F3F4F6] inline-flex items-center justify-center gap-1 text-[#374151] text-[11px] font-medium"
                         >
-                          Encaisser
+                          <Printer className="w-3.5 h-3.5 shrink-0" />
+                          <span className="sm:hidden">Reçu</span>
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOpenReceipt({
-                            receiptNumber: h.receiptNumber || h.id.slice(-6).toUpperCase(),
-                            roomNumber: h.roomNumber,
-                            roomName: h.roomName,
-                            guestName: h.guestName,
-                            guestPhone: h.guestPhone,
-                            durationLabel: h.durationLabel,
-                            startedAt: h.startedAt,
-                            endedAt: h.endedAt,
-                            amount: h.amount,
-                            depositAmount: h.depositAmount,
-                            paymentMethod: h.paymentMethod,
-                            paymentDetail: h.paymentDetail,
-                            paymentRef: h.paymentRef,
-                            fneReference: h.fneReference,
-                            fneInvoiceType: h.fneInvoiceType,
-                            clientNcc: h.clientNcc,
-                            cashierName: h.cashierName,
-                            statusLabel: 'Terminé',
-                            extras: h.consumptions,
-                          })
-                        }
-                        title="Voir / imprimer le reçu"
-                        aria-label="Voir le reçu"
-                        className="w-10 h-10 sm:w-8 sm:h-8 rounded-lg border border-[#E5E7EB] bg-white hover:bg-[#F3F4F6] inline-flex items-center justify-center text-[#374151]"
-                      >
-                        <Printer className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                      </button>
+                      </div>
                     </div>
                   </div>
                 );
@@ -740,17 +852,38 @@ export function CashRegisterView({
                     <span className="font-mono font-bold text-[#DC2626] tabular-nums">
                       -{formatFCFA(exp.amount)}
                     </span>
-                    {isManager && (
-                      <button
-                        type="button"
-                        onClick={() => onDeleteExpense(exp.id)}
-                        title="Supprimer cette dépense"
-                        aria-label="Supprimer cette dépense"
-                        className="w-9 h-9 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center text-[#9CA3AF] hover:text-[#DC2626] hover:bg-[#FEF2F2]"
-                      >
-                        <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                      </button>
-                    )}
+                    {isManager &&
+                      (confirmDeleteExpId === exp.id ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onDeleteExpense(exp.id);
+                              setConfirmDeleteExpId(null);
+                            }}
+                            className="h-7 px-2 rounded-lg bg-[#DC2626] text-white text-[11px] font-semibold"
+                          >
+                            Oui
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteExpId(null)}
+                            className="h-7 px-2 rounded-lg border border-[#E5E7EB] bg-white text-[11px] text-[#6B7280]"
+                          >
+                            Non
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteExpId(exp.id)}
+                          title="Supprimer cette dépense"
+                          aria-label="Supprimer cette dépense"
+                          className="w-9 h-9 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center text-[#9CA3AF] hover:text-[#DC2626] hover:bg-[#FEF2F2]"
+                        >
+                          <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                        </button>
+                      ))}
                   </div>
                 </div>
               ))}
@@ -758,6 +891,226 @@ export function CashRegisterView({
           )}
         </section>
       </div>
+
+      {/* Clôture de caisse (comptage espèces & calcul d'écart automatique) */}
+      {onSaveCashShift && (
+        <section className="bg-white border border-[#E5E7EB] rounded-2xl overflow-hidden">
+          <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-[#E5E7EB]">
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-[#111827] inline-flex items-center gap-1.5">
+                <ClipboardCheck className="w-4 h-4 text-[#059669] shrink-0" />
+                <span>Clôture de caisse &amp; comptage espèces</span>
+              </h2>
+              <p className="text-[11px] text-[#6B7280] mt-0.5 tabular-nums">
+                Espèces attendues aujourd’hui :{' '}
+                <strong className="text-[#111827]">{formatFCFA(shiftCalc.expectedCash)}</strong>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowShiftPanel((prev) => !prev)}
+              className={`h-10 sm:h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap w-full sm:w-auto ${
+                showShiftPanel
+                  ? 'bg-[#F3F4F6] text-[#111827] border border-[#E5E7EB]'
+                  : 'bg-[#059669] text-white hover:bg-[#047857]'
+              }`}
+            >
+              <span>{showShiftPanel ? 'Fermer' : 'Compter la caisse'}</span>
+              {showShiftPanel ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+
+          {showShiftPanel && (
+            <form onSubmit={handleCloseShiftSubmit} className="p-4 bg-[#F9FAFB] border-b border-[#E5E7EB] space-y-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs tabular-nums">
+                <div className="rounded-xl bg-white border border-[#E5E7EB] p-2.5">
+                  <span className="text-[#6B7280]">Ventes espèces (jour)</span>
+                  <p className="font-mono font-bold text-[#059669] mt-0.5">
+                    +{formatFCFA(shiftCalc.cashSalesTotal)}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-white border border-[#E5E7EB] p-2.5">
+                  <span className="text-[#6B7280]">Dépenses espèces (jour)</span>
+                  <p className="font-mono font-bold text-[#DC2626] mt-0.5">
+                    -{formatFCFA(shiftCalc.expensesCashTotal)}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] p-2.5">
+                  <span className="text-[#1E40AF] font-medium">Attendu en tiroir</span>
+                  <p className="font-mono font-bold text-[#1D4ED8] mt-0.5">
+                    {formatFCFA(shiftCalc.expectedCash)}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="block text-xs font-medium text-[#374151] mb-1">
+                    Fond de caisse initial (FCFA)
+                  </span>
+                  <MoneyInput
+                    value={openingFloat}
+                    onValueChange={setOpeningFloat}
+                    suffix="F"
+                    className="w-full h-11 px-3 rounded-xl bg-white border border-[#E5E7EB] text-sm font-mono font-semibold text-[#111827] tabular-nums"
+                  />
+                </label>
+                <label className="block">
+                  <span className="flex items-center justify-between gap-1 text-xs font-medium text-[#374151] mb-1">
+                    <span>Espèces comptées (FCFA)</span>
+                    <button
+                      type="button"
+                      onClick={() => setCountedCash(String(Math.max(0, shiftCalc.expectedCash)))}
+                      className="text-[10px] font-semibold text-[#2563EB] hover:underline"
+                    >
+                      Exact
+                    </button>
+                  </span>
+                  <MoneyInput
+                    value={countedCash}
+                    onValueChange={setCountedCash}
+                    placeholder={String(Math.max(0, shiftCalc.expectedCash))}
+                    suffix="F"
+                    required
+                    className="w-full h-11 px-3 rounded-xl bg-white border border-[#2563EB]/60 text-sm font-mono font-bold text-[#111827] tabular-nums"
+                  />
+                </label>
+              </div>
+
+              {shiftCalc.hasCounted && (
+                <div
+                  className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-semibold tabular-nums ${
+                    shiftCalc.difference === 0
+                      ? 'bg-[#ECFDF5] border-[#6EE7B7] text-[#065F46]'
+                      : shiftCalc.difference > 0
+                      ? 'bg-[#EFF6FF] border-[#93C5FD] text-[#1E40AF]'
+                      : 'bg-[#FEF2F2] border-[#FCA5A5] text-[#991B1B]'
+                  }`}
+                >
+                  <span>
+                    {shiftCalc.difference === 0
+                      ? 'Caisse équilibrée'
+                      : shiftCalc.difference > 0
+                      ? 'Surplus constaté'
+                      : 'Manquant constaté'}
+                  </span>
+                  <span className="font-mono text-sm font-bold">
+                    {shiftCalc.difference === 0
+                      ? '0 FCFA'
+                      : shiftCalc.difference > 0
+                      ? `+${formatFCFA(shiftCalc.difference)}`
+                      : `-${formatFCFA(Math.abs(shiftCalc.difference))}`}
+                  </span>
+                </div>
+              )}
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <input
+                  value={shiftNotes}
+                  onChange={(e) => setShiftNotes(e.target.value)}
+                  placeholder="Observation facultative (ex. Remise au gérant, monnaie laissée…)"
+                  maxLength={140}
+                  className="flex-1 h-10 px-3 rounded-xl bg-white border border-[#E5E7EB] text-xs"
+                />
+                <button
+                  type="submit"
+                  className="h-10 px-4 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] whitespace-nowrap"
+                >
+                  Valider la clôture
+                </button>
+              </div>
+            </form>
+          )}
+
+          {cashShifts.length > 0 && (
+            <div className="divide-y divide-[#F1F5F9] max-h-[260px] overflow-y-auto">
+              {cashShifts.slice(0, 10).map((sh) => {
+                const diff = sh.difference ?? 0;
+                const diffCls =
+                  diff === 0
+                    ? 'text-[#059669] bg-[#ECFDF5] border-[#A7F3D0]'
+                    : diff > 0
+                    ? 'text-[#1D4ED8] bg-[#EFF6FF] border-[#BFDBFE]'
+                    : 'text-[#DC2626] bg-[#FEF2F2] border-[#FECACA]';
+                const shiftWaText = [
+                  `Clôture de caisse — ${settings.hotelName}`,
+                  `Par : ${sh.openedBy} · ${formatDateTime(sh.closedAt || sh.openedAt)}`,
+                  `Espèces attendues : ${formatFCFA(sh.expectedCash)}`,
+                  `Espèces comptées : ${formatFCFA(sh.countedCash ?? sh.expectedCash)}`,
+                  `Écart : ${diff === 0 ? '0 FCFA' : diff > 0 ? `+${formatFCFA(diff)}` : `-${formatFCFA(Math.abs(diff))}`}`,
+                  `Mobile Money : ${formatFCFA(sh.mobileMoneyTotal)} · Carte : ${formatFCFA(sh.cardTotal)}`,
+                  sh.notes ? `Note : ${sh.notes}` : '',
+                ]
+                  .filter(Boolean)
+                  .join('\n');
+                const shiftWaHref =
+                  hotelDigits.length >= 6
+                    ? buildWhatsAppHref(settings.hotelPhone, shiftWaText)
+                    : `https://wa.me/?text=${encodeURIComponent(shiftWaText)}`;
+                return (
+                  <div key={sh.id} className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-[#111827] truncate">
+                        {sh.openedBy} · {formatDateTime(sh.closedAt || sh.openedAt)}
+                      </p>
+                      <p className="text-[11px] text-[#6B7280] tabular-nums">
+                        Attendu {formatFCFA(sh.expectedCash)} · Compté {formatFCFA(sh.countedCash ?? sh.expectedCash)}
+                        {sh.notes ? ` · ${sh.notes}` : ''}
+                      </p>
+                    </div>
+                    <div className="flex items-center justify-between sm:justify-end gap-1.5 shrink-0">
+                      <span className={`px-2 py-0.5 rounded-lg border font-mono text-[11px] font-bold tabular-nums whitespace-nowrap ${diffCls}`}>
+                        {diff === 0 ? 'Écart 0 F' : diff > 0 ? `+${formatFCFA(diff)}` : `-${formatFCFA(Math.abs(diff))}`}
+                      </span>
+                      <a
+                        href={shiftWaHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label="Envoyer clôture par WhatsApp"
+                        className="w-8 h-8 rounded-lg border border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D] inline-flex items-center justify-center"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                      </a>
+                      {isManager &&
+                        onDeleteCashShift &&
+                        (confirmDeleteShiftId === sh.id ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onDeleteCashShift(sh.id);
+                                setConfirmDeleteShiftId(null);
+                              }}
+                              className="h-7 px-2 rounded-lg bg-[#DC2626] text-white text-[11px] font-semibold"
+                            >
+                              Oui
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteShiftId(null)}
+                              className="h-7 px-2 rounded-lg border border-[#E5E7EB] bg-white text-[11px] text-[#6B7280]"
+                            >
+                              Non
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteShiftId(sh.id)}
+                            aria-label="Supprimer cette clôture"
+                            className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-[#9CA3AF] hover:text-[#DC2626] hover:bg-[#FEF2F2]"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 }

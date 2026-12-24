@@ -9,6 +9,7 @@ import { MoneyInput } from './MoneyInput';
 export function RoomEditorModal({
   open,
   room,
+  existingRooms = [],
   defaultUnitType = 'chambre',
   focusPrice = false,
   customImages,
@@ -20,6 +21,7 @@ export function RoomEditorModal({
 }: {
   open: boolean;
   room: SimpleRoom | null;
+  existingRooms?: SimpleRoom[];
   defaultUnitType?: SimpleUnitType;
   focusPrice?: boolean;
   customImages: CustomGalleryImage[];
@@ -115,6 +117,17 @@ export function RoomEditorModal({
         isApt
           ? 'Veuillez saisir le numéro et le nom de l’appartement.'
           : 'Veuillez saisir le numéro et le nom de la chambre.'
+      );
+      return;
+    }
+    const duplicate = existingRooms.find(
+      (r) => r.id !== room?.id && r.number.trim().toLowerCase() === num.toLowerCase()
+    );
+    if (duplicate) {
+      setError(
+        `Le numéro « ${num} » est déjà utilisé par ${
+          duplicate.unitType === 'appartement' ? 'Appart.' : 'Ch.'
+        } ${duplicate.number} (${duplicate.name}).`
       );
       return;
     }

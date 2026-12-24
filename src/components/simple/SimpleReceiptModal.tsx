@@ -22,6 +22,7 @@ import {
 import {
   FneInvoiceType,
   PaymentMethodSimple,
+  SimpleRoom,
   SimpleSettings,
   StayConsumption,
   buildWhatsAppHref,
@@ -60,11 +61,13 @@ export interface ReceiptData {
 export function SimpleReceiptModal({
   receipt,
   settings,
+  rooms = [],
   resolveUrl,
   onClose,
 }: {
   receipt: ReceiptData | null;
   settings: SimpleSettings;
+  rooms?: SimpleRoom[];
   resolveUrl?: (url?: string) => string | undefined;
   onClose: () => void;
 }) {
@@ -218,15 +221,31 @@ export function SimpleReceiptModal({
     }
   };
 
+  const isSpecialEntry =
+    receipt.roomNumber === 'REST' ||
+    receipt.roomNumber === 'PISC' ||
+    receipt.roomNumber === 'ESP' ||
+    receipt.roomNumber === 'EVT';
+  const linkedRoom = !isSpecialEntry
+    ? rooms.find((r) => r.number === receipt.roomNumber)
+    : undefined;
+  const isApartmentReceipt = linkedRoom?.unitType === 'appartement';
+  const unitWaLine = isSpecialEntry
+    ? `Service : ${formatEntryUnitLabel(receipt.roomNumber, receipt.roomName)}`
+    : `${isApartmentReceipt ? 'Appartement' : 'Chambre'} : ${receipt.roomNumber} · ${receipt.roomName}`;
+  const unitCardTitle = isSpecialEntry
+    ? formatEntryUnitLabel(receipt.roomNumber, receipt.roomName)
+    : `${isApartmentReceipt ? 'Appart.' : 'Ch.'} ${receipt.roomNumber} · ${receipt.roomName}`;
+
   const hasPhone = Boolean(receipt.guestPhone && receipt.guestPhone.replace(/\D/g, '').length >= 6);
   const waText = [
     `${fneActive ? 'Facture FNE' : 'Reçu'} ${receipt.fneReference || receipt.receiptNumber} — ${settings.hotelName}`,
     fneActive && settings.fne.ncc ? `NCC : ${settings.fne.ncc}` : '',
-    `Chambre : ${receipt.roomNumber} · ${receipt.roomName}`,
+    unitWaLine,
     `Client : ${receipt.guestName}${receipt.clientNcc ? ` (NCC: ${receipt.clientNcc})` : ''}`,
     `Durée : ${receipt.durationLabel}`,
-    `Entrée : ${formatTimeShort(receipt.startedAt)}`,
-    `Sortie prévue : ${formatTimeShort(receipt.endedAt)}`,
+    !isSpecialEntry ? `Entrée : ${formatTimeShort(receipt.startedAt)}` : '',
+    !isSpecialEntry ? `Sortie prévue : ${formatTimeShort(receipt.endedAt)}` : '',
     receipt.extras && receipt.extras.length > 0
       ? `Extras : ${receipt.extras
           .map((e) => `${e.qty}× ${e.name} (${formatFCFA(e.unitPrice * e.qty)})`)
@@ -361,12 +380,7 @@ export function SimpleReceiptModal({
               <div className="rounded-xl bg-[#FAF8F4] border border-[#E8DFCE] p-3.5 print:bg-white print:border-y print:border-x-0 print:border-dashed print:border-black print:rounded-none space-y-2.5">
                 <div className="flex items-baseline justify-between gap-2">
                   <p className="font-display text-base font-bold text-[#0B0D11] truncate">
-                    {receipt.roomNumber === 'REST' ||
-                    receipt.roomNumber === 'PISC' ||
-                    receipt.roomNumber === 'ESP' ||
-                    receipt.roomNumber === 'EVT'
-                      ? formatEntryUnitLabel(receipt.roomNumber, receipt.roomName)
-                      : `Ch. ${receipt.roomNumber} · ${receipt.roomName}`}
+                    {unitCardTitle}
                   </p>
                   <span className="text-xs font-semibold text-[#8B6A33] print:text-black whitespace-nowrap shrink-0 tabular-nums">
                     {receipt.durationLabel}

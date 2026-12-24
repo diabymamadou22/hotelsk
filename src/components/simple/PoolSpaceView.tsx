@@ -23,6 +23,8 @@ import {
   getBalanceBreakdown,
   isSameLocalDay,
 } from '../../lib/simpleStore';
+import { loadServicePref, saveServicePref } from '../../lib/servicePrefs';
+import { AdminDashboardOverview } from './AdminDashboardOverview';
 import { MoneyInput } from './MoneyInput';
 import { ReceiptData } from './SimpleReceiptModal';
 
@@ -53,6 +55,7 @@ export function PoolSpaceView({
   onSettleHistoryItem,
   onDeleteHistoryItem,
   onOpenReceipt,
+  onOpenCash,
 }: {
   history: StayHistoryItem[];
   poolSpace?: PoolSpaceSettings;
@@ -77,6 +80,7 @@ export function PoolSpaceView({
   onSettleHistoryItem: (id: string) => void;
   onDeleteHistoryItem: (id: string) => void;
   onOpenReceipt: (receipt: ReceiptData) => void;
+  onOpenCash?: () => void;
 }) {
   const prices: PoolSpaceSettings = useMemo(
     () => ({
@@ -126,14 +130,20 @@ export function PoolSpaceView({
   // Mode
   const [entryTab, setEntryTab] = useState<EntryTab>('personne');
 
-  // Per-person form
-  const [personKind, setPersonKind] = useState<PersonKind>('piscine');
+  // Per-person form (initialized from remembered preference)
+  const [personKind, setPersonKind] = useState<PersonKind>(
+    () => loadServicePref('pool_person').personKind || 'piscine'
+  );
   const [qty, setQty] = useState(1);
   const [customUnitPrice, setCustomUnitPrice] = useState('');
   const [personName, setPersonName] = useState('');
   const [personPhone, setPersonPhone] = useState('');
-  const [personMethod, setPersonMethod] = useState<PaymentMethodSimple>(defaultPaymentMethod);
-  const [personOperator, setPersonOperator] = useState('Wave');
+  const [personMethod, setPersonMethod] = useState<PaymentMethodSimple>(
+    () => loadServicePref('pool_person').paymentMethod || defaultPaymentMethod
+  );
+  const [personOperator, setPersonOperator] = useState(
+    () => loadServicePref('pool_person').paymentDetail || 'Wave'
+  );
   const [personRef, setPersonRef] = useState('');
 
   // Event form
@@ -148,12 +158,26 @@ export function PoolSpaceView({
   const [eventPrice, setEventPrice] = useState(String(prices.weddingPrice));
   const [eventDeposit, setEventDeposit] = useState('');
   const [eventNotes, setEventNotes] = useState('');
-  const [eventMethod, setEventMethod] = useState<PaymentMethodSimple>(defaultPaymentMethod);
-  const [eventOperator, setEventOperator] = useState('Wave');
+  const [eventMethod, setEventMethod] = useState<PaymentMethodSimple>(
+    () => loadServicePref('pool_event').paymentMethod || defaultPaymentMethod
+  );
+  const [eventOperator, setEventOperator] = useState(
+    () => loadServicePref('pool_event').paymentDetail || 'Wave'
+  );
   const [eventRef, setEventRef] = useState('');
 
   const [openReceiptAfter, setOpenReceiptAfter] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!loadServicePref('pool_person').paymentMethod) {
+      setPersonMethod(defaultPaymentMethod);
+    }
+    if (!loadServicePref('pool_event').paymentMethod) {
+      setEventMethod(defaultPaymentMethod);
+    }
+  }, [defaultPaymentMethod]);
 
   // Sync default event price when switching eventKind or saved prices
   const selectEventKind = (kind: EventKind) => {
@@ -204,8 +228,8 @@ export function PoolSpaceView({
       if (isSameLocalDay(h.endedAt, nowMs)) {
         todayTotal += paid;
         if (h.roomNumber === 'PISC' || h.roomNumber === 'ESP') {
-          const match = h.durationLabel.match(/\d+/);
-          todayEntries += match ? Number(match[0]) : 1;
+          const match = h.durationLabel.match(/^(\d+)\s*pers/i);
+          todayEntries += match ? Number(match[1]) : 1;
         }
       }
       if (h.roomNumber === 'EVT') eventsCount += 1;
@@ -244,6 +268,11 @@ export function PoolSpaceView({
       setFormError('Indiquez un prix unitaire supérieur à 0 FCFA.');
       return;
     }
+    saveServicePref('pool_person', {
+      personKind,
+      paymentMethod: personMethod,
+      ...(personMethod === 'Mobile Money' ? { paymentDetail: personOperator } : {}),
+    });
     onRecordEntry({
       roomNumber: personKind === 'piscine' ? 'PISC' : 'ESP',
       roomName: personKind === 'piscine' ? 'Accès piscine' : 'Entrée espace',
@@ -290,6 +319,10 @@ export function PoolSpaceView({
         })
       : 'Date libre';
 
+    saveServicePref('pool_event', {
+      paymentMethod: eventMethod,
+      ...(eventMethod === 'Mobile Money' ? { paymentDetail: eventOperator } : {}),
+    });
     onRecordEntry({
       roomNumber: 'EVT',
       roomName: labelMap[eventKind],
@@ -316,36 +349,49 @@ export function PoolSpaceView({
   return (
     <div className="space-y-4">
       {/* Header & Tarifs toggle */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex items-start sm:items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 className="font-display text-xl sm:text-2xl font-semibold text-[#111827] tracking-tight leading-none">
             Piscine &amp; Espace
           </h2>
-          <p className="mt-1 text-xs text-[#6B7280] tabular-nums">
+          <p className="mt-1 text-xs text-[#6B7280] tabular-nums leading-snug">
             Aujourd’hui :{' '}
-            <strong className="text-[#111827]">{formatFCFA(kpis.todayTotal)}</strong> ·{' '}
+            <strong className="text-[#111827] whitespace-nowrap">{formatFCFA(kpis.todayTotal)}</strong> ·{' '}
             {kpis.todayEntries} entrée{kpis.todayEntries > 1 ? 's' : ''}
             {kpis.pendingBalance > 0
-              ? ` · Reste dû : ${formatFCFA(kpis.pendingBalance)}`
+              ? ` · Reste : ${formatFCFA(kpis.pendingBalance)}`
               : ''}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowRates((prev) => !prev)}
-          className={`h-10 px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-            showRates
-              ? 'bg-[#111827] border-[#111827] text-white'
-              : 'bg-white border-[#E5E7EB] text-[#111827] hover:bg-[#F9FAFB]'
-          }`}
-        >
-          <Settings2 className="w-4 h-4" />
-          <span>Tarifs</span>
-        </button>
+        {isManager && (
+          <button
+            type="button"
+            onClick={() => setShowRates((prev) => !prev)}
+            className={`h-10 px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              showRates
+                ? 'bg-[#111827] border-[#111827] text-white'
+                : 'bg-white border-[#E5E7EB] text-[#111827] hover:bg-[#F9FAFB]'
+            }`}
+          >
+            <Settings2 className="w-4 h-4" />
+            <span>Tarifs</span>
+          </button>
+        )}
       </div>
 
-      {/* Collapsible editable tariffs panel */}
-      {showRates && (
+      {/* Dedicated Piscine & Espace Admin dashboard */}
+      {isManager && (
+        <AdminDashboardOverview
+          serviceFilter="pool"
+          history={history}
+          rooms={[]}
+          nowMs={nowMs}
+          onOpenCash={onOpenCash}
+        />
+      )}
+
+      {/* Collapsible editable tariffs panel (Admin only) */}
+      {isManager && showRates && (
         <form
           onSubmit={handleSaveRatesSubmit}
           className="bg-white border border-[#BFDBFE] rounded-2xl p-4 space-y-3 shadow-xs"
@@ -443,14 +489,15 @@ export function PoolSpaceView({
                 setEntryTab('personne');
                 setFormError(null);
               }}
-              className={`h-10 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all ${
+              className={`h-10 px-2 rounded-lg text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all ${
                 entryTab === 'personne'
                   ? 'bg-white text-[#111827] shadow-xs'
                   : 'text-[#6B7280] hover:text-[#111827]'
               }`}
             >
-              <Waves className="w-4 h-4 text-[#2563EB]" />
-              <span>Entrée / personne</span>
+              <Waves className="w-4 h-4 text-[#2563EB] shrink-0" />
+              <span className="sm:hidden">Par personne</span>
+              <span className="hidden sm:inline">Entrée / personne</span>
             </button>
             <button
               type="button"
@@ -458,13 +505,13 @@ export function PoolSpaceView({
                 setEntryTab('evenement');
                 setFormError(null);
               }}
-              className={`h-10 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all ${
+              className={`h-10 px-2 rounded-lg text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all ${
                 entryTab === 'evenement'
                   ? 'bg-white text-[#111827] shadow-xs'
                   : 'text-[#6B7280] hover:text-[#111827]'
               }`}
             >
-              <PartyPopper className="w-4 h-4 text-[#D97706]" />
+              <PartyPopper className="w-4 h-4 text-[#D97706] shrink-0" />
               <span>Mariage / Anniv.</span>
             </button>
           </div>
@@ -528,33 +575,33 @@ export function PoolSpaceView({
                 <label className="block text-xs font-medium text-[#374151]">
                   Nombre de personnes
                 </label>
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex items-center border border-[#E5E7EB] rounded-xl bg-[#F9FAFB] overflow-hidden">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                  <div className="flex items-center justify-between border border-[#E5E7EB] rounded-xl bg-[#F9FAFB] overflow-hidden sm:w-auto">
                     <button
                       type="button"
                       onClick={() => setQty((q) => Math.max(1, q - 1))}
-                      className="w-11 h-11 text-lg font-bold text-[#111827] hover:bg-[#E5E7EB]"
+                      className="w-12 sm:w-11 h-11 text-lg font-bold text-[#111827] hover:bg-[#E5E7EB]"
                     >
                       −
                     </button>
-                    <span className="w-12 text-center font-mono text-base font-bold text-[#111827] tabular-nums">
+                    <span className="flex-1 sm:flex-none sm:w-12 text-center font-mono text-base font-bold text-[#111827] tabular-nums">
                       {qty}
                     </span>
                     <button
                       type="button"
                       onClick={() => setQty((q) => Math.min(200, q + 1))}
-                      className="w-11 h-11 text-lg font-bold text-[#111827] hover:bg-[#E5E7EB]"
+                      className="w-12 sm:w-11 h-11 text-lg font-bold text-[#111827] hover:bg-[#E5E7EB]"
                     >
                       +
                     </button>
                   </div>
-                  <div className="flex items-center gap-1.5 flex-wrap">
+                  <div className="grid grid-cols-5 gap-1.5 w-full sm:w-auto sm:flex">
                     {[1, 2, 4, 5, 10].map((n) => (
                       <button
                         key={n}
                         type="button"
                         onClick={() => setQty(n)}
-                        className={`h-10 min-w-[40px] px-2.5 rounded-xl border text-xs font-semibold tabular-nums ${
+                        className={`h-10 sm:min-w-[40px] px-2 rounded-xl border text-xs font-semibold tabular-nums ${
                           qty === n
                             ? 'bg-[#111827] border-[#111827] text-white'
                             : 'bg-white border-[#E5E7EB] text-[#374151] hover:bg-[#F3F4F6]'
@@ -673,18 +720,18 @@ export function PoolSpaceView({
                 <span>Afficher le ticket / reçu après encaissement</span>
               </label>
 
-              <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#F1F5F9]">
-                <div className="tabular-nums">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-[#F1F5F9]">
+                <div className="flex items-baseline justify-between sm:block tabular-nums">
                   <p className="text-[11px] text-[#6B7280]">
                     {qty} × {formatSpacedNumber(activeUnitPrice)} FCFA
                   </p>
-                  <p className="font-mono text-lg font-bold text-[#111827]">
+                  <p className="font-mono text-lg font-bold text-[#111827] whitespace-nowrap">
                     {formatFCFA(totalPersonAmount)}
                   </p>
                 </div>
                 <button
                   type="submit"
-                  className="h-12 px-5 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] active:scale-[0.98] whitespace-nowrap"
+                  className="w-full sm:w-auto h-12 px-5 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] active:scale-[0.98] whitespace-nowrap"
                 >
                   Encaisser &amp; Reçu
                 </button>
@@ -776,11 +823,27 @@ export function PoolSpaceView({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[#374151] mb-1">
-                    Acompte payé
+                  <label className="flex items-center justify-between gap-1 text-xs font-medium text-[#374151] mb-1">
+                    <span>Acompte payé</span>
+                    <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => setEventDeposit('')}
+                        className="text-[#2563EB] hover:underline"
+                      >
+                        Tout
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEventDeposit('0')}
+                        className="text-[#6B7280] hover:underline"
+                      >
+                        0 F
+                      </button>
+                    </span>
                   </label>
                   <MoneyInput
-                    value={eventDeposit !== '' ? eventDeposit : String(eventTotalAmount)}
+                    value={eventDeposit !== '' ? String(eventPaidAmount) : String(eventTotalAmount)}
                     onValueChange={setEventDeposit}
                     suffix="F"
                     className="w-full h-11 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono font-semibold text-[#111827] tabular-nums"
@@ -870,18 +933,18 @@ export function PoolSpaceView({
                 <span>Afficher le reçu après enregistrement</span>
               </label>
 
-              <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#F1F5F9]">
-                <div className="tabular-nums">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-[#F1F5F9]">
+                <div className="flex items-baseline justify-between sm:block tabular-nums">
                   <p className="text-[11px] text-[#6B7280]">
                     {eventRemaining > 0 ? 'Acompte encaissé' : 'Total encaissé'}
                   </p>
-                  <p className="font-mono text-lg font-bold text-[#111827]">
+                  <p className="font-mono text-lg font-bold text-[#111827] whitespace-nowrap">
                     {formatFCFA(eventPaidAmount)}
                   </p>
                 </div>
                 <button
                   type="submit"
-                  className="h-12 px-5 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] active:scale-[0.98] whitespace-nowrap"
+                  className="w-full sm:w-auto h-12 px-5 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] active:scale-[0.98] whitespace-nowrap"
                 >
                   Enregistrer &amp; Reçu
                 </button>
@@ -951,12 +1014,12 @@ export function PoolSpaceView({
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-end gap-1.5 pt-0.5">
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
                       {remaining > 0 && (
                         <button
                           type="button"
                           onClick={() => onSettleHistoryItem(h.id)}
-                          className="h-8 px-2.5 rounded-lg bg-[#059669] text-white text-[11px] font-semibold hover:bg-[#047857]"
+                          className="h-9 sm:h-8 px-3 sm:px-2.5 rounded-lg bg-[#059669] text-white text-[11px] font-semibold hover:bg-[#047857] whitespace-nowrap"
                         >
                           Encaisser solde
                         </button>
@@ -983,21 +1046,42 @@ export function PoolSpaceView({
                           })
                         }
                         aria-label="Voir le reçu"
-                        className="h-8 px-2.5 rounded-lg border border-[#E5E7EB] bg-white hover:bg-[#F3F4F6] text-[11px] font-medium text-[#374151] inline-flex items-center gap-1"
+                        className="h-9 sm:h-8 px-3 sm:px-2.5 rounded-lg border border-[#E5E7EB] bg-white hover:bg-[#F3F4F6] text-[11px] font-medium text-[#374151] inline-flex items-center gap-1 whitespace-nowrap"
                       >
                         <Printer className="w-3.5 h-3.5" />
                         <span>Reçu</span>
                       </button>
-                      {isManager && (
-                        <button
-                          type="button"
-                          onClick={() => onDeleteHistoryItem(h.id)}
-                          aria-label="Supprimer"
-                          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#9CA3AF] hover:text-[#DC2626] hover:bg-[#FEF2F2]"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                      {isManager &&
+                        (confirmDeleteId === h.id ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onDeleteHistoryItem(h.id);
+                                setConfirmDeleteId(null);
+                              }}
+                              className="h-9 sm:h-8 px-2.5 rounded-lg bg-[#DC2626] text-white text-[11px] font-semibold"
+                            >
+                              Oui
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="h-9 sm:h-8 px-2.5 rounded-lg border border-[#E5E7EB] bg-white text-[11px] text-[#6B7280]"
+                            >
+                              Non
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(h.id)}
+                            aria-label="Supprimer"
+                            className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center text-[#9CA3AF] hover:text-[#DC2626] hover:bg-[#FEF2F2]"
+                          >
+                            <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                          </button>
+                        ))}
                     </div>
                   </div>
                 );

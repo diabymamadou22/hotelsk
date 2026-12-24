@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { BookingQrModal } from './BookingQrModal';
+import { MoneyInput } from './MoneyInput';
 import { formatDateTime, formatFCFA, formatTimeShort, safeId } from '../../lib/format';
 import {
   ActiveStay,
@@ -48,6 +49,7 @@ export function SimpleReservationsView({
   stays,
   clients,
   settings,
+  isManager = true,
   resolveUrl,
   onAddReservation,
   onUpdateReservation,
@@ -63,6 +65,7 @@ export function SimpleReservationsView({
   stays: ActiveStay[];
   clients: AggregatedClient[];
   settings: SimpleSettings;
+  isManager?: boolean;
   resolveUrl?: (url?: string) => string | undefined;
   onAddReservation: (res: SimpleReservation) => void;
   onUpdateReservation: (res: SimpleReservation) => void;
@@ -89,6 +92,7 @@ export function SimpleReservationsView({
   const [depositAmount, setDepositAmount] = useState('');
   const [notes, setNotes] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Clients directory state
   const [clientSearch, setClientSearch] = useState('');
@@ -148,12 +152,13 @@ export function SimpleReservationsView({
   }, [clients, clientSearch]);
 
   const openNewModal = () => {
+    const defaultRoom = rooms.find((r) => r.status !== 'maintenance') || rooms[0];
     setEditingRes(null);
     setGuestName('');
     setGuestPhone('');
-    setRoomId(rooms[0]?.id || '');
+    setRoomId(defaultRoom?.id || '');
     setArrivalLocal(toLocalDatetimeInput(new Date(Date.now() + 60 * 60 * 1000)));
-    setHours('2');
+    setHours(defaultRoom?.unitType === 'appartement' ? '12' : '2');
     setMinutes('0');
     setCustomAmount('');
     setDepositAmount('0');
@@ -273,25 +278,25 @@ export function SimpleReservationsView({
       </div>
 
       {/* Sub-tabs */}
-      <div className="flex items-center gap-1 p-1 bg-[#EAECEF] rounded-xl w-fit">
+      <div className="grid grid-cols-2 sm:flex items-center gap-1 p-1 bg-[#EAECEF] rounded-xl w-full sm:w-fit">
         <button
           type="button"
           onClick={() => setSubTab('reservations')}
-          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all ${
+          className={`px-2.5 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all ${
             subTab === 'reservations' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#6B7280]'
           }`}
         >
-          <CalendarClock className="w-3.5 h-3.5" />
+          <CalendarClock className="w-3.5 h-3.5 shrink-0" />
           <span>Réservations ({activeReservations.length})</span>
         </button>
         <button
           type="button"
           onClick={() => setSubTab('clients')}
-          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all ${
+          className={`px-2.5 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all ${
             subTab === 'clients' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#6B7280]'
           }`}
         >
-          <Users className="w-3.5 h-3.5" />
+          <Users className="w-3.5 h-3.5 shrink-0" />
           <span>Clients ({clients.length})</span>
         </button>
       </div>
@@ -299,37 +304,37 @@ export function SimpleReservationsView({
       {subTab === 'reservations' ? (
         <>
           {/* Public client booking page banner */}
-          <div className="bg-white border border-[#E5E7EB] rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2">
+          <div className="bg-white border border-[#E5E7EB] rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
             <p className="text-xs sm:text-sm font-semibold text-[#111827]">
               Réservation en ligne
               {settings.cloudHotelId && (
                 <span className="ml-1.5 text-[11px] font-semibold text-[#059669]">· En ligne</span>
               )}
             </p>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="grid grid-cols-3 sm:flex items-center gap-1.5 sm:gap-2 shrink-0 w-full lg:w-auto">
               <button
                 type="button"
                 onClick={() => setQrOpen(true)}
-                className="h-10 px-3.5 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5 whitespace-nowrap"
+                className="h-10 px-2 sm:px-3.5 rounded-xl bg-[#111827] text-white text-[11px] sm:text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center justify-center gap-1 whitespace-nowrap"
               >
-                <QrCode className="w-4 h-4" />
+                <QrCode className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                 <span>QR code</span>
               </button>
               <button
                 type="button"
                 onClick={handleCopyPublicLink}
-                className="h-10 px-3.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-xs font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE] inline-flex items-center gap-1.5 whitespace-nowrap"
+                className="h-10 px-2 sm:px-3.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-[11px] sm:text-xs font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE] inline-flex items-center justify-center gap-1 whitespace-nowrap"
               >
-                {copiedLink ? <Check className="w-4 h-4" /> : <Link2 className="w-4 h-4" />}
-                <span>{copiedLink ? 'Lien copié' : 'Copier lien'}</span>
+                {copiedLink ? <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> : <Link2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />}
+                <span>{copiedLink ? 'Copié' : 'Lien'}</span>
               </button>
               <button
                 type="button"
                 onClick={onOpenPublicPage}
-                className="h-10 px-3.5 rounded-xl bg-white border border-[#E5E7EB] text-xs font-semibold text-[#111827] hover:bg-[#F6F7F9] inline-flex items-center gap-1.5 whitespace-nowrap"
+                className="h-10 px-2 sm:px-3.5 rounded-xl bg-white border border-[#E5E7EB] text-[11px] sm:text-xs font-semibold text-[#111827] hover:bg-[#F6F7F9] inline-flex items-center justify-center gap-1 whitespace-nowrap"
               >
-                <ExternalLink className="w-4 h-4" />
-                <span>Voir page</span>
+                <ExternalLink className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                <span>Voir</span>
               </button>
             </div>
           </div>
@@ -358,7 +363,15 @@ export function SimpleReservationsView({
                   reservations,
                   stays,
                 });
-                const waConfirm = `Bonjour ${res.guestName}, votre réservation à ${settings.hotelName} (${res.roomNumber ? `Chambre ${res.roomNumber}` : 'chambre choisie'}, ${res.durationLabel}) pour ${formatTimeShort(res.arrivalAt)} est ${isReady ? 'prête ! Nous vous attendons.' : 'bien confirmée.'}`;
+                const linkedRoom = res.roomId
+                  ? rooms.find((r) => r.id === res.roomId)
+                  : res.roomNumber
+                  ? rooms.find((r) => r.number === res.roomNumber)
+                  : undefined;
+                const isAptRes = linkedRoom?.unitType === 'appartement';
+                const unitFull = isAptRes ? 'Appartement' : 'Chambre';
+                const unitShort = isAptRes ? 'Appart.' : 'Ch.';
+                const waConfirm = `Bonjour ${res.guestName}, votre réservation à ${settings.hotelName} (${res.roomNumber ? `${unitFull} ${res.roomNumber}` : 'unité choisie'}, ${res.durationLabel}) pour ${formatTimeShort(res.arrivalAt)} est ${isReady ? 'prête ! Nous vous attendons.' : 'bien confirmée.'}`;
 
                 return (
                   <article
@@ -394,7 +407,7 @@ export function SimpleReservationsView({
                           Arrivée : <strong className="text-[#111827]">{formatDateTime(res.arrivalAt)}</strong> · {res.durationLabel}
                         </p>
                         <p className="text-xs text-[#6B7280] mt-0.5 tabular-nums">
-                          {res.roomNumber ? `Ch. ${res.roomNumber} — ${res.roomName}` : 'Chambre à attribuer'} · {formatFCFA(res.amount)}
+                          {res.roomNumber ? `${unitShort} ${res.roomNumber} — ${res.roomName}` : 'Chambre à attribuer'} · {formatFCFA(res.amount)}
                           {paid > 0 && ` (Acompte ${formatFCFA(paid)} · Reste ${formatFCFA(remaining)})`}
                         </p>
                       </div>
@@ -407,17 +420,38 @@ export function SimpleReservationsView({
                         >
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onDeleteReservation(res.id);
-                            onNotify(`Réservation de ${res.guestName} supprimée.`);
-                          }}
-                          title="Supprimer la réservation"
-                          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#9CA3AF] hover:text-[#DC2626] hover:bg-[#FEF2F2]"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {isManager &&
+                          (confirmDeleteId === res.id ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onDeleteReservation(res.id);
+                                  setConfirmDeleteId(null);
+                                  onNotify(`Réservation de ${res.guestName} supprimée.`);
+                                }}
+                                className="h-8 px-2 rounded-lg bg-[#DC2626] text-white text-[11px] font-semibold"
+                              >
+                                Oui
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="h-8 px-2 rounded-lg border border-[#E5E7EB] bg-white text-[11px] text-[#6B7280]"
+                              >
+                                Non
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(res.id)}
+                              title="Supprimer la réservation"
+                              className="w-8 h-8 rounded-lg flex items-center justify-center text-[#9CA3AF] hover:text-[#DC2626] hover:bg-[#FEF2F2]"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          ))}
                       </div>
                     </div>
 
@@ -434,46 +468,50 @@ export function SimpleReservationsView({
                       </p>
                     )}
 
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      {hasPhone && (
-                        <>
-                          <a
-                            href={buildTelHref(res.guestPhone)}
-                            className="h-9 px-3 rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] hover:bg-[#EFF1F5] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5"
-                          >
-                            <Phone className="w-3.5 h-3.5 text-[#2563EB]" />
-                            <span>Appeler</span>
-                          </a>
-                          <a
-                            href={buildWhatsAppHref(res.guestPhone, waConfirm)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="h-9 px-3 rounded-lg border border-[#BBF7D0] bg-[#F0FDF4] hover:bg-[#DCFCE7] text-xs font-semibold text-[#15803D] inline-flex items-center gap-1.5"
-                          >
-                            <MessageCircle className="w-3.5 h-3.5" />
-                            <span>WhatsApp</span>
-                          </a>
-                        </>
-                      )}
-                      {!isReady && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onUpdateStatus(res.id, 'prete');
-                            onNotify(`Chambre marquée prête pour ${res.guestName}.`);
-                          }}
-                          className="h-9 px-3 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] hover:bg-[#FEF3C7] text-xs font-semibold text-[#B45309] inline-flex items-center gap-1.5"
-                        >
-                          <Sparkles className="w-3.5 h-3.5" />
-                          <span>Prête</span>
-                        </button>
+                    <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 pt-1.5 border-t border-[#F1F5F9]">
+                      {(hasPhone || !isReady) && (
+                        <div className="flex items-center gap-1.5">
+                          {hasPhone && (
+                            <>
+                              <a
+                                href={buildTelHref(res.guestPhone)}
+                                className="flex-1 sm:flex-none h-10 sm:h-9 px-2.5 sm:px-3 rounded-xl sm:rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] hover:bg-[#EFF1F5] text-xs font-semibold text-[#111827] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                              >
+                                <Phone className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                                <span>Appeler</span>
+                              </a>
+                              <a
+                                href={buildWhatsAppHref(res.guestPhone, waConfirm)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex-1 sm:flex-none h-10 sm:h-9 px-2.5 sm:px-3 rounded-xl sm:rounded-lg border border-[#BBF7D0] bg-[#F0FDF4] hover:bg-[#DCFCE7] text-xs font-semibold text-[#15803D] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                                <span>WhatsApp</span>
+                              </a>
+                            </>
+                          )}
+                          {!isReady && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onUpdateStatus(res.id, 'prete');
+                                onNotify(`Chambre marquée prête pour ${res.guestName}.`);
+                              }}
+                              className="flex-1 sm:flex-none h-10 sm:h-9 px-2.5 sm:px-3 rounded-xl sm:rounded-lg border border-[#FDE68A] bg-[#FFFBEB] hover:bg-[#FEF3C7] text-xs font-semibold text-[#B45309] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                            >
+                              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                              <span>Prête</span>
+                            </button>
+                          )}
+                        </div>
                       )}
                       <button
                         type="button"
                         onClick={() => onStartStayFromReservation(res)}
-                        className="h-9 px-3.5 rounded-lg bg-[#111827] text-white hover:bg-[#1F2937] text-xs font-semibold inline-flex items-center gap-1.5 ml-auto"
+                        className="w-full sm:w-auto h-10 sm:h-9 px-3.5 rounded-xl sm:rounded-lg bg-[#111827] text-white hover:bg-[#1F2937] text-xs font-semibold inline-flex items-center justify-center gap-1.5 sm:ml-auto whitespace-nowrap"
                       >
-                        <Play className="w-3.5 h-3.5" />
+                        <Play className="w-3.5 h-3.5 shrink-0" />
                         <span>Démarrer</span>
                       </button>
                     </div>
@@ -622,7 +660,7 @@ export function SimpleReservationsView({
 
               <div>
                 <label className="block text-xs font-medium text-[#374151] mb-1">
-                  Chambre souhaitée
+                  Chambre ou appartement souhaité
                 </label>
                 <select
                   value={roomId}
@@ -634,7 +672,11 @@ export function SimpleReservationsView({
                 >
                   {rooms.map((r) => (
                     <option key={r.id} value={r.id}>
-                      Ch. {r.number} — {r.name} ({formatFCFA(r.rate1h)} / h)
+                      {r.unitType === 'appartement' ? 'Appart.' : 'Ch.'} {r.number} — {r.name} (
+                      {r.unitType === 'appartement'
+                        ? `${formatFCFA(r.rate12h ?? r.rateNight)} / 12 h`
+                        : `${formatFCFA(r.rate1h)} / h`}
+                      )
                     </option>
                   ))}
                 </select>
@@ -685,22 +727,18 @@ export function SimpleReservationsView({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-[#374151] mb-1">Prix</label>
-                  <input
-                    type="number"
-                    min={0}
+                  <MoneyInput
                     value={customAmount !== '' ? customAmount : String(autoAmount)}
-                    onChange={(e) => setCustomAmount(e.target.value)}
-                    className="w-full h-10 px-2.5 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono"
+                    onValueChange={setCustomAmount}
+                    className="w-full h-10 px-2.5 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono tabular-nums"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-[#374151] mb-1">Acompte</label>
-                  <input
-                    type="number"
-                    min={0}
+                  <MoneyInput
                     value={depositAmount}
-                    onChange={(e) => setDepositAmount(e.target.value)}
-                    className="w-full h-10 px-2.5 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono"
+                    onValueChange={setDepositAmount}
+                    className="w-full h-10 px-2.5 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono tabular-nums"
                   />
                 </div>
               </div>

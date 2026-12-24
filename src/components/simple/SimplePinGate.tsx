@@ -57,10 +57,10 @@ export function SimplePinGate({
             : 'default-reception',
         name:
           matchedRole === 'super_admin'
-            ? 'Gérant'
+            ? 'Admin'
             : matchedRole === 'menage'
             ? 'Ménage'
-            : 'Réception',
+            : 'Caissier',
         role:
           matchedRole === 'super_admin'
             ? 'gerant'
@@ -192,9 +192,14 @@ export function SimplePinGate({
         </div>
 
         <div className="w-full max-w-[304px] mx-auto my-2 sm:my-6 space-y-3.5 sm:space-y-4 view-enter">
-          <h2 className="font-display text-2xl font-semibold text-[#F8F6F1] tracking-tight text-center">
-            Code PIN
-          </h2>
+          <div className="text-center space-y-1">
+            <h2 className="font-display text-2xl font-semibold text-[#F8F6F1] tracking-tight">
+              Code PIN
+            </h2>
+            <p className="text-[11px] font-medium text-[#9B9488] tracking-wide">
+              Admin · Caissier
+            </p>
+          </div>
 
           <div className="bg-[#181C25] border border-white/10 rounded-2xl py-3.5 sm:py-4 px-3 flex flex-col items-center gap-1.5">
             <div className="flex items-center gap-3 min-h-[20px]" aria-label="Chiffres saisis">

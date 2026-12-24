@@ -11,6 +11,7 @@ import {
 import { formatTimeShort } from '../../lib/format';
 import {
   ActiveStay,
+  SimpleRoom,
   buildTelHref,
   buildWhatsAppHref,
   formatTimerHMS,
@@ -18,6 +19,7 @@ import {
 
 export function TimeUpAlertOverlay({
   overdueStays,
+  rooms = [],
   hotelName,
   nowMs,
   onExtend,
@@ -27,6 +29,7 @@ export function TimeUpAlertOverlay({
   onReplaySound,
 }: {
   overdueStays: ActiveStay[];
+  rooms?: SimpleRoom[];
   hotelName: string;
   nowMs: number;
   onExtend: (stay: ActiveStay, addMinutes: number) => void;
@@ -37,10 +40,15 @@ export function TimeUpAlertOverlay({
 }) {
   if (overdueStays.length === 0) return null;
 
+  const isAptStay = (s: ActiveStay) =>
+    rooms.find((r) => r.id === s.roomId || r.number === s.roomNumber)?.unitType === 'appartement';
+  const unitFull = (s: ActiveStay) => (isAptStay(s) ? 'Appartement' : 'Chambre');
+  const unitShort = (s: ActiveStay) => (isAptStay(s) ? 'Appart.' : 'Ch.');
+
   const stay = overdueStays[0];
   const diffMs = nowMs - new Date(stay.endsAt).getTime();
   const hasPhone = Boolean(stay.guestPhone && stay.guestPhone.replace(/\D/g, '').length >= 6);
-  const waMsg = `Bonjour ${stay.guestName !== 'Client de passage' ? stay.guestName : ''}, votre séjour (${stay.durationLabel}) en Chambre ${stay.roomNumber} à ${hotelName} est arrivé à échéance à ${formatTimeShort(stay.endsAt)}. Souhaitez-vous prolonger ?`.replace(
+  const waMsg = `Bonjour ${stay.guestName !== 'Client de passage' ? stay.guestName : ''}, votre séjour (${stay.durationLabel}) en ${unitFull(stay)} ${stay.roomNumber} à ${hotelName} est arrivé à échéance à ${formatTimeShort(stay.endsAt)}. Souhaitez-vous prolonger ?`.replace(
     ' ,',
     ','
   );
@@ -62,7 +70,7 @@ export function TimeUpAlertOverlay({
             <div className="min-w-0">
               <p className="text-[11px] font-medium text-white/85">Temps écoulé — Alarme active</p>
               <h2 id="time-up-title" className="font-display text-2xl font-bold leading-tight truncate">
-                Chambre {stay.roomNumber}
+                {unitFull(stay)} {stay.roomNumber}
               </h2>
             </div>
           </div>
@@ -122,7 +130,7 @@ export function TimeUpAlertOverlay({
 
           {overdueStays.length > 1 && (
             <p className="text-xs text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-3.5 py-2">
-              {overdueStays.length - 1} autre{overdueStays.length > 2 ? 's' : ''} chambre{overdueStays.length > 2 ? 's' : ''} en alerte ({overdueStays.slice(1).map((s) => `Ch. ${s.roomNumber}`).join(', ')}).
+              {overdueStays.length - 1} autre{overdueStays.length > 2 ? 's' : ''} unité{overdueStays.length > 2 ? 's' : ''} en alerte ({overdueStays.slice(1).map((s) => `${unitShort(s)} ${s.roomNumber}`).join(', ')}).
             </p>
           )}
 
@@ -160,7 +168,7 @@ export function TimeUpAlertOverlay({
             className="w-full h-11 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] inline-flex items-center justify-center gap-2 transition-colors"
           >
             <LogOut className="w-4 h-4" />
-            <span>Libérer la chambre (ménage)</span>
+            <span>Libérer ({unitShort(stay)} {stay.roomNumber})</span>
           </button>
 
           <button

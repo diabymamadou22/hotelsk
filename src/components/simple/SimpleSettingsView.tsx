@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
+  Check,
   Coffee,
   Download,
   FileText,
@@ -10,6 +11,7 @@ import {
   Plus,
   Printer,
   RotateCcw,
+  ShieldCheck,
   Trash2,
   Upload,
   Usb,
@@ -27,7 +29,7 @@ import {
 import { HotelMember } from '../../lib/cloudSync';
 import { CustomGalleryImage, createCustomImageEntry } from '../../lib/customGallery';
 import { formatFCFA, safeId } from '../../lib/format';
-import { changePin, hashPin, isValidPinFormat } from '../../lib/pinAuth';
+import { PinRole, changeRolePin, hashPin, isValidPinFormat, verifyPinWithRole } from '../../lib/pinAuth';
 import { BRAND_IMAGES } from '../../lib/seedData';
 import {
   DEFAULT_SMS_TEMPLATE,
@@ -47,6 +49,7 @@ import {
   PRODUCT_CATEGORIES,
   PaymentMethodSimple,
   ProductCategory,
+  ROLE_PERMISSIONS_MATRIX,
   SimpleRoom,
   SimpleSettings,
   STAFF_SERVICE_LABELS,
@@ -56,6 +59,7 @@ import {
   StockProduct,
   formatFneReference,
   formatSequentialReceiptNumber,
+  getStaffRoleLabel,
   isFoodProduct,
 } from '../../lib/simpleStore';
 import { InstallAppSettingsCard } from './InstallAppBanner';
@@ -125,7 +129,6 @@ export function SimpleSettingsView({
   onApproveMember,
   onRemoveMember,
   onExportBackup,
-  onExportPdf,
   onImportBackup,
   onResetDemo,
   onNotify,
@@ -168,12 +171,12 @@ export function SimpleSettingsView({
   onApproveMember: (member: HotelMember, role: 'reception' | 'gerant') => void;
   onRemoveMember: (memberUid: string) => void;
   onExportBackup: () => void;
-  onExportPdf?: () => void;
   onImportBackup: (rawJson: string) => boolean;
   onResetDemo: () => void;
   onNotify: (msg: string, tone?: 'ok' | 'err' | 'warn') => void;
 }) {
   const [settingsTab, setSettingsTab] = useState<'general' | 'rooms' | 'billing' | 'security'>('general');
+  const [pinTargetRole, setPinTargetRole] = useState<Extract<PinRole, 'super_admin' | 'reception'>>('super_admin');
   const [curPin, setCurPin] = useState('');
   const [newPin, setNewPin] = useState('');
   const [pinMsg, setPinMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -229,15 +232,16 @@ export function SimpleSettingsView({
       setPinMsg({ type: 'err', text: 'Le nouveau PIN doit contenir 4 à 8 chiffres.' });
       return;
     }
-    const res = await changePin(curPin, newPin);
+    const targetLabel = pinTargetRole === 'super_admin' ? 'Admin' : 'Caissier';
+    const res = await changeRolePin(pinTargetRole, curPin, newPin);
     if (!res.ok) {
-      setPinMsg({ type: 'err', text: res.error || 'Code actuel incorrect.' });
+      setPinMsg({ type: 'err', text: res.error || 'Code d’autorisation incorrect.' });
       return;
     }
-    setPinMsg({ type: 'ok', text: 'Code PIN Gérant modifié avec succès.' });
+    setPinMsg({ type: 'ok', text: `Code PIN ${targetLabel} modifié avec succès.` });
     setCurPin('');
     setNewPin('');
-    onNotify('Code PIN mis à jour.');
+    onNotify(`Code PIN ${targetLabel} mis à jour.`);
   };
 
   const handleAddStaffSubmit = async (e: React.FormEvent) => {
@@ -246,6 +250,12 @@ export function SimpleSettingsView({
     if (!staffName.trim()) return;
     if (!isValidPinFormat(staffPin)) {
       setStaffErr('Le code PIN doit contenir 4 à 8 chiffres.');
+      return;
+    }
+    const matchedDefaultRole = await verifyPinWithRole(staffPin);
+    if (matchedDefaultRole) {
+      const roleLabel = matchedDefaultRole === 'super_admin' ? 'Admin' : matchedDefaultRole === 'menage' ? 'Ménage' : 'Caissier';
+      setStaffErr(`Ce code est déjà le PIN principal ${roleLabel}. Choisissez un autre code.`);
       return;
     }
     const pinHash = await hashPin(staffPin);
@@ -266,15 +276,7 @@ export function SimpleSettingsView({
     setStaffName('');
     setStaffPin('');
     setStaffServices([]);
-    onNotify(
-      `Compte ${
-        staffRole === 'gerant'
-          ? 'Gérant'
-          : staffRole === 'menage'
-          ? 'Ménage'
-          : 'Réception'
-      } ajouté.`
-    );
+    onNotify(`Compte ${getStaffRoleLabel(staffRole)} ajouté.`);
   };
 
   const handleRequestNotifications = async () => {
@@ -295,10 +297,10 @@ export function SimpleSettingsView({
     return (
       <div className="max-w-lg bg-white border border-[#E5E7EB] rounded-2xl p-8 space-y-4">
         <h1 className="font-display text-2xl font-semibold text-[#111827]">
-          Accès réservé au Gérant
+          Accès réservé à l’Admin
         </h1>
         <p className="text-sm text-[#6B7280]">
-          Votre session est actuellement ouverte en mode <strong>Réception</strong>. La modification des prix, des chambres, de l’équipe et de la sauvegarde est réservée au Gérant.
+          Votre session est actuellement ouverte en mode <strong>Caissier</strong>. La modification des prix, des chambres, des utilisateurs et des sauvegardes est réservée à l’<strong>Admin</strong>.
         </p>
         <button
           type="button"
@@ -306,7 +308,7 @@ export function SimpleSettingsView({
           className="h-10 px-4 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center gap-2"
         >
           <Lock className="w-3.5 h-3.5" />
-          <span>Changer d’utilisateur / Saisir PIN Gérant</span>
+          <span>Changer d’utilisateur / Saisir PIN Admin</span>
         </button>
       </div>
     );
@@ -372,17 +374,17 @@ export function SimpleSettingsView({
                       <button
                         type="button"
                         onClick={() => onApproveMember(m, 'reception')}
-                        className="h-8 px-2.5 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] text-[11px] font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE] inline-flex items-center gap-1"
+                        className="h-8 px-2.5 rounded-lg bg-[#ECFDF5] border border-[#A7F3D0] text-[11px] font-semibold text-[#065F46] hover:bg-[#D1FAE5] inline-flex items-center gap-1"
                       >
                         <UserCheck className="w-3.5 h-3.5" />
-                        <span>Autoriser Réception</span>
+                        <span>Autoriser Caissier</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => onApproveMember(m, 'gerant')}
-                        className="h-8 px-2.5 rounded-lg bg-[#111827] text-white text-[11px] font-semibold hover:bg-[#1F2937]"
+                        className="h-8 px-2.5 rounded-lg bg-[#3730A3] text-white text-[11px] font-semibold hover:bg-[#312E81]"
                       >
-                        Gérant
+                        Admin
                       </button>
                     </>
                   ) : (
@@ -392,8 +394,8 @@ export function SimpleSettingsView({
                       aria-label={`Rôle de ${m.displayName}`}
                       className="h-8 px-2 rounded-lg bg-[#F6F7F9] border border-[#E5E7EB] text-[11px] font-medium text-[#111827]"
                     >
-                      <option value="reception">Réception</option>
-                      <option value="gerant">Gérant</option>
+                      <option value="reception">Caissier</option>
+                      <option value="gerant">Admin</option>
                     </select>
                   )}
                   <button
@@ -557,9 +559,6 @@ export function SimpleSettingsView({
                     </span>
                   )}
                 </div>
-                <span className="text-[11px] text-[#6B7280]">
-                  Les plats se gèrent dans Restaurant &amp; Nourriture
-                </span>
               </div>
 
               {onSaveProduct && (
@@ -1320,139 +1319,209 @@ export function SimpleSettingsView({
       </section>
       )}
 
-      {/* Multi-staff team & PINs */}
+      {/* Two well-defined roles: Admin & Caissier + optional named accounts */}
       {settingsTab === 'security' && (
-      <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-2.5">
+      <section className="bg-white border border-[#E5E7EB] rounded-xl p-3 sm:p-4 space-y-4">
         <div>
           <h2 className="font-display text-xl font-semibold text-[#111827] inline-flex items-center gap-2">
             <Users className="w-5 h-5 text-[#2563EB]" />
-            <span>Équipe & accès par PIN</span>
+            <span>Utilisateurs & rôles (Admin / Caissier)</span>
           </h2>
           <p className="text-xs text-[#6B7280] mt-0.5">
-            Créez un PIN par réceptionniste : il ne pourra ni modifier les prix ni supprimer l’historique, et son nom apparaîtra sur les reçus.
+            Deux profils clairement séparés : <strong>Admin</strong> (contrôle complet) et <strong>Caissier</strong> (opérations & encaissement sans accès aux tarifs ni réglages).
           </p>
         </div>
 
-        <form onSubmit={handleAddStaffSubmit} className="grid sm:grid-cols-12 gap-2.5 items-end">
-          <label className="sm:col-span-4 block">
-            <span className="block text-[11px] font-medium text-[#374151] mb-1">Nom / Prénom</span>
-            <input
-              value={staffName}
-              onChange={(e) => setStaffName(e.target.value)}
-              required
-              placeholder="Ex. Awa (jour)"
-              className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm"
-            />
-          </label>
-          <label className="sm:col-span-3 block">
-            <span className="block text-[11px] font-medium text-[#374151] mb-1">Rôle</span>
-            <select
-              value={staffRole}
-              onChange={(e) => setStaffRole(e.target.value as StaffRole)}
-              className="w-full h-10 px-2.5 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-xs"
+        {/* Summary cards for the 2 primary users */}
+        <div className="grid sm:grid-cols-2 gap-2.5">
+          <div className="rounded-xl border border-[#C7D2FE] bg-[#EEF2FF]/60 p-3 space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#3730A3]">
+                <ShieldCheck className="w-4 h-4" />
+                Admin
+              </span>
+              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#3730A3] text-white">
+                Complet
+              </span>
+            </div>
+            <p className="text-xs text-[#4B5563] leading-snug">
+              Gère les tarifs, chambres, utilisateurs, codes PIN, suppressions, statistiques, journal et sauvegardes.
+            </p>
+          </div>
+          <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5]/70 p-3 space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#065F46]">
+                <UserCheck className="w-4 h-4" />
+                Caissier
+              </span>
+              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#059669] text-white">
+                Caisse
+              </span>
+            </div>
+            <p className="text-xs text-[#4B5563] leading-snug">
+              Enregistre entrées/sorties, reçus, réservations et dépenses du jour. Ne modifie ni prix ni réglages et ne supprime rien.
+            </p>
+          </div>
+        </div>
+
+        {/* Role permissions comparison matrix */}
+        <div className="border border-[#E5E7EB] rounded-xl overflow-hidden">
+          <table className="w-full text-xs">
+            <thead className="bg-[#F9FAFB] border-b border-[#E5E7EB] text-[#4B5563]">
+              <tr>
+                <th className="text-left font-semibold px-3 py-2">Droit / Action</th>
+                <th className="text-center font-semibold px-2.5 py-2 text-[#3730A3] w-20">Admin</th>
+                <th className="text-center font-semibold px-2.5 py-2 text-[#065F46] w-20">Caissier</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#F1F5F9]">
+              {ROLE_PERMISSIONS_MATRIX.map((row) => (
+                <tr key={row.label} className="bg-white">
+                  <td className="px-3 py-2 text-[#111827]">{row.label}</td>
+                  <td className="px-2.5 py-2 text-center">
+                    <Check className="w-4 h-4 text-[#059669] inline-block" aria-label="Autorisé" />
+                  </td>
+                  <td className="px-2.5 py-2 text-center">
+                    {row.caissier ? (
+                      <Check className="w-4 h-4 text-[#059669] inline-block" aria-label="Autorisé" />
+                    ) : (
+                      <Lock className="w-3.5 h-3.5 text-[#9CA3AF] inline-block" aria-label="Admin uniquement" />
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Optional named operators */}
+        <div className="pt-2 border-t border-[#F1F5F9] space-y-2.5">
+          <p className="text-xs font-semibold text-[#111827]">
+            Comptes nommés supplémentaires (optionnel)
+          </p>
+          <form onSubmit={handleAddStaffSubmit} className="grid sm:grid-cols-12 gap-2.5 items-end">
+            <label className="sm:col-span-4 block">
+              <span className="block text-[11px] font-medium text-[#374151] mb-1">Nom / Prénom</span>
+              <input
+                value={staffName}
+                onChange={(e) => setStaffName(e.target.value)}
+                required
+                placeholder="Ex. Awa (jour)"
+                className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm"
+              />
+            </label>
+            <label className="sm:col-span-3 block">
+              <span className="block text-[11px] font-medium text-[#374151] mb-1">Rôle</span>
+              <select
+                value={staffRole === 'gerant' ? 'gerant' : 'reception'}
+                onChange={(e) => setStaffRole(e.target.value as StaffRole)}
+                className="w-full h-10 px-2.5 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-xs"
+              >
+                <option value="reception">Caissier</option>
+                <option value="gerant">Admin (complet)</option>
+              </select>
+            </label>
+            <label className="sm:col-span-3 block">
+              <span className="block text-[11px] font-medium text-[#374151] mb-1">PIN (4-8 chiffres)</span>
+              <input
+                type="password"
+                inputMode="numeric"
+                value={staffPin}
+                onChange={(e) => setStaffPin(e.target.value.replace(/\D/g, ''))}
+                required
+                placeholder="Ex. 4567"
+                className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono tracking-widest"
+              />
+            </label>
+            <button
+              type="submit"
+              className="sm:col-span-2 h-10 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937]"
             >
-              <option value="reception">Réceptionniste</option>
-              <option value="menage">Ménage / Étages</option>
-              <option value="gerant">Gérant (complet)</option>
-            </select>
-          </label>
-          <label className="sm:col-span-3 block">
-            <span className="block text-[11px] font-medium text-[#374151] mb-1">PIN (4-8 chiffres)</span>
-            <input
-              type="password"
-              inputMode="numeric"
-              value={staffPin}
-              onChange={(e) => setStaffPin(e.target.value.replace(/\D/g, ''))}
-              required
-              placeholder="Ex. 4567"
-              className="w-full h-10 px-3 rounded-xl bg-[#F6F7F9] border border-[#E5E7EB] text-sm font-mono tracking-widest"
-            />
-          </label>
-          <button
-            type="submit"
-            className="sm:col-span-2 h-10 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937]"
-          >
-            Ajouter
-          </button>
-          {staffRole === 'reception' && (
-            <div className="sm:col-span-12 space-y-1.5 pt-1">
-              <p className="text-[11px] font-medium text-[#374151]">
-                Services autorisés (laissez vide pour tout autoriser)
-              </p>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(['rooms', 'apartments', 'pool', 'food'] as const).map((svc) => {
-                  const selected = staffServices.includes(svc);
-                  const activeCls =
-                    svc === 'rooms'
-                      ? 'bg-[#2563EB] border-[#2563EB] text-white'
-                      : svc === 'apartments'
-                      ? 'bg-[#16A34A] border-[#16A34A] text-white'
-                      : svc === 'pool'
-                      ? 'bg-[#0891B2] border-[#0891B2] text-white'
-                      : 'bg-[#EA580C] border-[#EA580C] text-white';
-                  return (
+              Ajouter
+            </button>
+            {staffRole === 'reception' && (
+              <div className="sm:col-span-12 space-y-1.5 pt-1">
+                <p className="text-[11px] font-medium text-[#374151]">
+                  Services autorisés pour ce Caissier (vide = tous les services)
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(['rooms', 'apartments', 'pool'] as const).map((svc) => {
+                    const selected = staffServices.includes(svc);
+                    const activeCls =
+                      svc === 'rooms'
+                        ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                        : svc === 'apartments'
+                        ? 'bg-[#16A34A] border-[#16A34A] text-white'
+                        : 'bg-[#0891B2] border-[#0891B2] text-white';
+                    return (
+                      <button
+                        key={svc}
+                        type="button"
+                        onClick={() =>
+                          setStaffServices((prev) =>
+                            prev.includes(svc)
+                              ? prev.filter((item) => item !== svc)
+                              : [...prev, svc]
+                          )
+                        }
+                        className={`h-9 px-3 rounded-xl border text-xs font-semibold transition-colors tap-press ${
+                          selected
+                            ? activeCls
+                            : 'bg-white border-[#E5E7EB] text-[#4B5563] hover:text-[#111827]'
+                        }`}
+                      >
+                        {STAFF_SERVICE_LABELS[svc]}
+                      </button>
+                    );
+                  })}
+                  {staffServices.length > 0 && (
                     <button
-                      key={svc}
                       type="button"
-                      onClick={() =>
-                        setStaffServices((prev) =>
-                          prev.includes(svc)
-                            ? prev.filter((item) => item !== svc)
-                            : [...prev, svc]
-                        )
-                      }
-                      className={`h-9 px-3 rounded-xl border text-xs font-semibold transition-colors tap-press ${
-                        selected
-                          ? activeCls
-                          : 'bg-white border-[#E5E7EB] text-[#4B5563] hover:text-[#111827]'
+                      onClick={() => setStaffServices([])}
+                      className="text-[11px] font-medium text-[#6B7280] hover:text-[#111827] px-2"
+                    >
+                      Tous les services
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </form>
+          {staffErr && <p className="text-xs text-[#DC2626]">{staffErr}</p>}
+
+          {staff.length > 0 && (
+            <div className="divide-y divide-[#F1F5F9] border-t border-[#F1F5F9]">
+              {staff.map((m) => (
+                <div key={m.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0 flex items-center gap-2 flex-wrap">
+                    <span className="font-semibold text-[#111827]">{m.name}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        m.role === 'gerant'
+                          ? 'bg-[#EEF2FF] text-[#3730A3]'
+                          : 'bg-[#ECFDF5] text-[#065F46]'
                       }`}
                     >
-                      {STAFF_SERVICE_LABELS[svc]}
-                    </button>
-                  );
-                })}
-                {staffServices.length > 0 && (
+                      {getStaffRoleLabel(m.role)}
+                    </span>
+                    {m.role === 'reception' && m.allowedServices && m.allowedServices.length > 0 && (
+                      <span className="text-[11px] text-[#6B7280]">
+                        {m.allowedServices.map((s) => STAFF_SERVICE_LABELS[s]).join(' · ')}
+                      </span>
+                    )}
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setStaffServices([])}
-                    className="text-[11px] font-medium text-[#6B7280] hover:text-[#111827] px-2"
+                    onClick={() => onDeleteStaff(m.id)}
+                    className="text-[#DC2626] hover:underline font-medium shrink-0"
                   >
-                    Tous les services
+                    Retirer
                   </button>
-                )}
-              </div>
+                </div>
+              ))}
             </div>
           )}
-        </form>
-        {staffErr && <p className="text-xs text-[#DC2626]">{staffErr}</p>}
-
-        {staff.length > 0 && (
-          <div className="divide-y divide-[#F1F5F9] border-t border-[#F1F5F9]">
-            {staff.map((m) => (
-              <div key={m.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
-                <div className="min-w-0">
-                  <span className="font-semibold text-[#111827]">{m.name}</span>
-                  <span className="ml-2 text-[#6B7280]">
-                    {m.role === 'gerant'
-                      ? 'Gérant (accès complet)'
-                      : m.role === 'menage'
-                      ? 'Ménage / Étages'
-                      : m.allowedServices && m.allowedServices.length > 0
-                      ? m.allowedServices.map((s) => STAFF_SERVICE_LABELS[s]).join(' · ')
-                      : 'Réception (tous services)'}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onDeleteStaff(m.id)}
-                  className="text-[#DC2626] hover:underline font-medium shrink-0"
-                >
-                  Retirer
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
+        </div>
       </section>
       )}
 
@@ -1831,12 +1900,39 @@ export function SimpleSettingsView({
       </section>
       )}
 
-      {/* Primary Manager PIN */}
+      {/* Admin & Caissier default PIN editor */}
       {settingsTab === 'security' && (
       <form onSubmit={handlePinSubmit} className="bg-white border border-[#E5E7EB] rounded-xl p-3.5 space-y-2.5">
-          <h2 className="font-display text-xl font-semibold text-[#111827]">
-            Modifier le PIN Gérant principal
-          </h2>
+          <div>
+            <h2 className="font-display text-xl font-semibold text-[#111827]">
+              Modifier les codes PIN (Admin & Caissier)
+            </h2>
+            <p className="text-xs text-[#6B7280] mt-0.5">
+              Choisissez le compte à modifier. Vous pouvez autoriser avec le PIN Admin.
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#EAECEF]">
+            {([
+              { id: 'super_admin' as const, label: 'PIN Admin', activeCls: 'bg-[#3730A3] text-white' },
+              { id: 'reception' as const, label: 'PIN Caissier', activeCls: 'bg-[#059669] text-white' },
+            ]).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setPinTargetRole(item.id);
+                  setPinMsg(null);
+                }}
+                className={`h-9 rounded-lg text-xs font-semibold transition-all ${
+                  pinTargetRole === item.id
+                    ? item.activeCls
+                    : 'text-[#4B5563] hover:text-[#111827]'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
           {pinMsg && (
             <p
               className={`text-xs px-3 py-2 rounded-lg border ${
@@ -1849,7 +1945,9 @@ export function SimpleSettingsView({
             </p>
           )}
           <div>
-            <label className="block text-xs font-medium text-[#374151] mb-1">Code actuel</label>
+            <label className="block text-xs font-medium text-[#374151] mb-1">
+              PIN actuel ou PIN Admin
+            </label>
             <input
               type="password"
               inputMode="numeric"
@@ -1862,7 +1960,7 @@ export function SimpleSettingsView({
           </div>
           <div>
             <label className="block text-xs font-medium text-[#374151] mb-1">
-              Nouveau code (4 à 8 chiffres)
+              Nouveau PIN {pinTargetRole === 'super_admin' ? 'Admin' : 'Caissier'} (4 à 8 chiffres)
             </label>
             <input
               type="password"
@@ -1878,7 +1976,7 @@ export function SimpleSettingsView({
             type="submit"
             className="w-full h-10 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937]"
           >
-            Enregistrer le code PIN
+            Enregistrer le PIN {pinTargetRole === 'super_admin' ? 'Admin' : 'Caissier'}
           </button>
         </form>
       )}
@@ -2017,16 +2115,6 @@ export function SimpleSettingsView({
           Sauvegarde locale & remise à zéro
         </h2>
         <div className="flex flex-wrap items-center gap-2.5">
-          {onExportPdf && (
-            <button
-              type="button"
-              onClick={onExportPdf}
-              className="h-9 px-3.5 rounded-xl bg-[#111827] text-white hover:bg-[#1F2937] text-xs font-semibold inline-flex items-center gap-1.5"
-            >
-              <FileText className="w-3.5 h-3.5" />
-              <span>Exporter bilan PDF</span>
-            </button>
-          )}
           <button
             type="button"
             onClick={onExportBackup}

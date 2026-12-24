@@ -29,6 +29,7 @@ import {
   formatDurationFrench,
   normalizePhoneKey,
 } from '../../lib/simpleStore';
+import { loadServicePref, saveServicePref } from '../../lib/servicePrefs';
 import { MoneyInput } from './MoneyInput';
 
 const PAYMENT_OPTIONS: {
@@ -112,8 +113,18 @@ export function CheckInDialog({
     if (!open) return;
     const defaultRoom =
       freeRooms.find((r) => r.id === preselectedRoomId) || freeRooms[0] || scopedRooms[0];
+    const isAptDefault =
+      unitTypeFilter === 'appartement' || defaultRoom?.unitType === 'appartement';
+    const pref = loadServicePref(isAptDefault ? 'appartement' : 'chambre');
+    const validPresets = isAptDefault ? APARTMENT_DURATION_PRESETS : DURATION_PRESETS;
+    const fallbackPreset = isAptDefault ? '12h' : '2h';
+    const resolvedPreset =
+      pref.presetId &&
+      (pref.presetId === 'custom' || validPresets.some((p) => p.id === pref.presetId))
+        ? pref.presetId
+        : fallbackPreset;
     setRoomId(defaultRoom?.id || '');
-    setPresetId('2h');
+    setPresetId(resolvedPreset);
     setCustomHours('1');
     setCustomMinutes('30');
     setGuestName('');
@@ -121,14 +132,14 @@ export function CheckInDialog({
     setCustomAmount('');
     setCustomDeposit('');
     setNotes('');
-    setPaymentMethod(defaultPaymentMethod);
-    setPaymentDetail('Wave');
+    setPaymentMethod(pref.paymentMethod || defaultPaymentMethod);
+    setPaymentDetail(pref.paymentDetail || 'Wave');
     setPaymentRef('');
     setFneInvoiceType(fneSettings?.defaultInvoiceType || 'B2C');
     setClientNcc('');
     setOpenReceiptAfter(true);
     setShowMoreOptions(Boolean(fneSettings?.enabled));
-  }, [open, preselectedRoomId, defaultPaymentMethod, fneSettings?.defaultInvoiceType, fneSettings?.enabled]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, preselectedRoomId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const matchedClient = useMemo(() => {
     const key = normalizePhoneKey(guestPhone);
@@ -145,7 +156,7 @@ export function CheckInDialog({
 
   if (!open) return null;
 
-  const selectedRoom = rooms.find((r) => r.id === roomId) || freeRooms[0];
+  const selectedRoom = freeRooms.find((r) => r.id === roomId) || freeRooms[0];
   const isApartment = selectedRoom?.unitType === 'appartement';
   const activePresets = isApartment ? APARTMENT_DURATION_PRESETS : DURATION_PRESETS;
   const preset = activePresets.find((p) => p.id === presetId) || (presetId === 'custom' ? undefined : activePresets[0]);
@@ -193,6 +204,11 @@ export function CheckInDialog({
     e.preventDefault();
     if (!selectedRoom) return;
     unlockAudio();
+    saveServicePref(isApartment ? 'appartement' : 'chambre', {
+      presetId,
+      paymentMethod,
+      ...(paymentMethod === 'Mobile Money' ? { paymentDetail } : {}),
+    });
     const appliedPricingNote =
       pricingAdjusted.appliedRules.length > 0 && customAmount === ''
         ? pricingAdjusted.appliedRules.join(', ')
@@ -281,12 +297,20 @@ export function CheckInDialog({
                   value={selectedRoom?.id || ''}
                   onChange={(e) => {
                     const nextRoom = rooms.find((r) => r.id === e.target.value);
+                    const nextKey = nextRoom?.unitType === 'appartement' ? 'appartement' : 'chambre';
+                    const nextPref = loadServicePref(nextKey);
                     setRoomId(e.target.value);
                     if (nextRoom?.unitType === 'appartement') {
-                      setPresetId('12h');
+                      const validApt = APARTMENT_DURATION_PRESETS.some(
+                        (p) => p.id === nextPref.presetId
+                      );
+                      setPresetId(validApt && nextPref.presetId ? nextPref.presetId : '12h');
                     } else if (presetId === '12h' || presetId === '1j') {
-                      setPresetId('2h');
+                      const validRoom = DURATION_PRESETS.some((p) => p.id === nextPref.presetId);
+                      setPresetId(validRoom && nextPref.presetId ? nextPref.presetId : '2h');
                     }
+                    if (nextPref.paymentMethod) setPaymentMethod(nextPref.paymentMethod);
+                    if (nextPref.paymentDetail) setPaymentDetail(nextPref.paymentDetail);
                     setCustomAmount('');
                     setCustomDeposit('');
                   }}

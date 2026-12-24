@@ -286,13 +286,12 @@ export interface ClientProfile {
   updatedAt: string;
 }
 
-export type StaffServiceScope = 'rooms' | 'apartments' | 'pool' | 'food';
+export type StaffServiceScope = 'rooms' | 'apartments' | 'pool';
 
 export const STAFF_SERVICE_LABELS: Record<StaffServiceScope, string> = {
   rooms: 'Chambres',
   apartments: 'Appartements',
   pool: 'Piscine & Espace',
-  food: 'Restaurant',
 };
 
 export interface StaffMember {
@@ -301,9 +300,31 @@ export interface StaffMember {
   role: StaffRole;
   pinHash: string;
   active: boolean;
-  /** Optional restriction: if non-empty, non-gerant staff only see these services. */
+  /** Optional restriction: if non-empty, non-admin staff only see these services. */
   allowedServices?: StaffServiceScope[];
 }
+
+export function getStaffRoleLabel(role: StaffRole): string {
+  if (role === 'gerant') return 'Admin';
+  if (role === 'reception') return 'Caissier';
+  return 'Ménage';
+}
+
+export const ROLE_PERMISSIONS_MATRIX: {
+  label: string;
+  admin: boolean;
+  caissier: boolean;
+}[] = [
+  { label: 'Chambres, Appartements & Piscine', admin: true, caissier: true },
+  { label: 'Entrées, sorties, prolongations & reçus', admin: true, caissier: true },
+  { label: 'Réservations & caisse du jour', admin: true, caissier: true },
+  { label: 'Ajouter une dépense / export PDF & CSV', admin: true, caissier: true },
+  { label: 'Consulter l’historique & réimprimer', admin: true, caissier: true },
+  { label: 'Modifier les tarifs & chambres', admin: true, caissier: false },
+  { label: 'Supprimer dépenses / lignes / historique', admin: true, caissier: false },
+  { label: 'Statistiques & Journal d’activité', admin: true, caissier: false },
+  { label: 'Réglages, équipe, codes PIN & sauvegarde', admin: true, caissier: false },
+];
 
 export type AuditLogCategory =
   | 'sejour'

@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { CheckCircle2, Download, PlusSquare, Share, Smartphone, WifiOff, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { CheckCircle2, Download, PlusSquare, RefreshCw, Share, Smartphone, WifiOff, X } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../../hooks/usePWAInstall';
 
 const DISMISS_KEY = 'lecrin_install_banner_dismissed_v1';
@@ -191,14 +191,80 @@ export function InstallAppSettingsCard() {
   );
 }
 
-/** Subtle non-intrusive offline indicator pill */
-export function OfflineBadge() {
+/** Clear offline / reconnecting banner shown across the app when network or Firestore drops */
+export function OfflineBadge({
+  cloudOffline = false,
+  cloudSyncing = false,
+  lastSyncedAt,
+}: {
+  cloudOffline?: boolean;
+  cloudSyncing?: boolean;
+  lastSyncedAt?: string | null;
+} = {}) {
   const isOnline = useOnlineStatus();
-  if (isOnline) return null;
-  return (
-    <div className="mb-2 bg-[#FFFBEB] border border-[#FCD34D] text-[#92400E] rounded-lg px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] font-medium no-print">
-      <WifiOff className="w-3.5 h-3.5 shrink-0 text-[#D97706]" />
-      <span>Hors-ligne — synchro automatique au retour du réseau.</span>
-    </div>
-  );
+  const isDisconnected = !isOnline || cloudOffline;
+  const wasDisconnectedRef = useRef(false);
+  const [showReconnected, setShowReconnected] = useState(false);
+
+  useEffect(() => {
+    if (isDisconnected) {
+      wasDisconnectedRef.current = true;
+      setShowReconnected(false);
+      return;
+    }
+    if (wasDisconnectedRef.current) {
+      wasDisconnectedRef.current = false;
+      setShowReconnected(true);
+      const timer = setTimeout(() => setShowReconnected(false), 4500);
+      return () => clearTimeout(timer);
+    }
+  }, [isDisconnected]);
+
+  if (isDisconnected) {
+    return (
+      <div
+        role="status"
+        className="mb-2.5 bg-[#FFFBEB] border border-[#F59E0B]/70 text-[#92400E] rounded-xl px-3 py-2 flex items-start sm:items-center gap-2 text-xs font-medium no-print shadow-xs"
+      >
+        <WifiOff className="w-4 h-4 shrink-0 text-[#D97706] mt-0.5 sm:mt-0" />
+        <div className="min-w-0 flex-1 leading-snug">
+          <strong className="font-semibold text-[#78350F]">
+            {!isOnline ? 'Hors ligne (aucun réseau)' : 'Serveur momentanément indisponible'}
+          </strong>
+          {' — '}vos saisies sont sauvegardées sur cet appareil et se synchroniseront automatiquement au retour de la connexion.
+          {lastSyncedAt && (
+            <span className="ml-1 text-[11px] opacity-80 whitespace-nowrap">
+              (dernière synchro : {lastSyncedAt})
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (showReconnected) {
+    return (
+      <div
+        role="status"
+        className="mb-2.5 bg-[#ECFDF5] border border-[#6EE7B7] text-[#065F46] rounded-xl px-3 py-2 flex items-center gap-2 text-xs font-semibold no-print"
+      >
+        <CheckCircle2 className="w-4 h-4 shrink-0 text-[#059669]" />
+        <span>Connexion rétablie — synchronisation automatique reprise.</span>
+      </div>
+    );
+  }
+
+  if (cloudSyncing) {
+    return (
+      <div
+        role="status"
+        className="mb-2.5 bg-[#EFF6FF] border border-[#BFDBFE] text-[#1E40AF] rounded-xl px-3 py-1.5 flex items-center gap-2 text-xs font-medium no-print"
+      >
+        <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin text-[#2563EB]" />
+        <span>Synchronisation automatique en cours…</span>
+      </div>
+    );
+  }
+
+  return null;
 }

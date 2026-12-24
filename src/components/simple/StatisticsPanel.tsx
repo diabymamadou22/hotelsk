@@ -11,7 +11,13 @@ import {
 } from 'recharts';
 import { Award, Clock, TrendingUp, Users } from 'lucide-react';
 import { formatFCFA } from '../../lib/format';
-import { ExpenseItem, SimpleRoom, StayHistoryItem, getBalanceBreakdown } from '../../lib/simpleStore';
+import {
+  ExpenseItem,
+  SimpleRoom,
+  StayHistoryItem,
+  formatEntryUnitLabel,
+  getBalanceBreakdown,
+} from '../../lib/simpleStore';
 
 type StatsWindow = '7d' | '30d' | 'all';
 
@@ -141,14 +147,60 @@ export function StatisticsPanel({
     return best && best.passages > 0 ? best : null;
   }, [hourlySeries]);
 
-  // Top rooms ranking
+  const apartmentNumbers = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of rooms) {
+      if (r.unitType === 'appartement') set.add(r.number);
+    }
+    return set;
+  }, [rooms]);
+
+  // Per-service revenue & share breakdown
+  const serviceProfitability = useMemo(() => {
+    const buckets = {
+      chambres: { id: 'chambres', label: 'Chambres', color: 'bg-[#2563EB]', text: 'text-[#1D4ED8]', revenue: 0, count: 0 },
+      appartements: { id: 'appartements', label: 'Appartements', color: 'bg-[#16A34A]', text: 'text-[#15803D]', revenue: 0, count: 0 },
+      piscine: { id: 'piscine', label: 'Piscine & Espace', color: 'bg-[#0891B2]', text: 'text-[#0E7490]', revenue: 0, count: 0 },
+    };
+    for (const h of scopedHistory) {
+      if (h.roomNumber === 'REST') continue;
+      const paid = getBalanceBreakdown(h.amount, h.depositAmount).paid;
+      if (h.roomNumber === 'PISC' || h.roomNumber === 'ESP' || h.roomNumber === 'EVT') {
+        buckets.piscine.revenue += paid;
+        buckets.piscine.count += 1;
+      } else if (apartmentNumbers.has(h.roomNumber)) {
+        buckets.appartements.revenue += paid;
+        buckets.appartements.count += 1;
+      } else {
+        buckets.chambres.revenue += paid;
+        buckets.chambres.count += 1;
+      }
+    }
+    const list = [buckets.chambres, buckets.appartements, buckets.piscine];
+    const sum = list.reduce((acc, b) => acc + b.revenue, 0);
+    return list.map((b) => ({
+      ...b,
+      sharePct: sum > 0 ? Math.round((b.revenue / sum) * 100) : 0,
+      avgTicket: b.count > 0 ? Math.round(b.revenue / b.count) : 0,
+    }));
+  }, [scopedHistory, apartmentNumbers]);
+
+  // Top rooms / units ranking
   const topRooms = useMemo(() => {
     const map = new Map<string, { key: string; label: string; count: number; total: number }>();
     for (const h of scopedHistory) {
       const key = h.roomNumber;
+      const isSpecial =
+        h.roomNumber === 'REST' ||
+        h.roomNumber === 'PISC' ||
+        h.roomNumber === 'ESP' ||
+        h.roomNumber === 'EVT';
+      const label = isSpecial
+        ? formatEntryUnitLabel(h.roomNumber, h.roomName)
+        : `${apartmentNumbers.has(h.roomNumber) ? 'Appart.' : 'Ch.'} ${h.roomNumber} · ${h.roomName}`;
       const prev = map.get(key) || {
         key,
-        label: `Ch. ${h.roomNumber} · ${h.roomName}`,
+        label,
         count: 0,
         total: 0,
       };
@@ -159,7 +211,7 @@ export function StatisticsPanel({
     return Array.from(map.values())
       .sort((a, b) => b.total - a.total)
       .slice(0, 6);
-  }, [scopedHistory]);
+  }, [scopedHistory, apartmentNumbers]);
 
   // Estimated occupancy rate over selected period (based on stay hours / (rooms * days * 24))
   const occupancyPct = useMemo(() => {
@@ -195,11 +247,11 @@ export function StatisticsPanel({
   return (
     <div className="space-y-4">
       {/* Period switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <p className="text-xs text-[#6B7280]">
-          Analyse des recettes, heures de pointe, occupation et meilleures chambres.
+          Analyse des recettes, heures de pointe, occupation et meilleures unités.
         </p>
-        <div className="flex items-center gap-1 p-1 bg-[#EAECEF] rounded-xl">
+        <div className="grid grid-cols-3 sm:flex items-center gap-1 p-1 bg-[#EAECEF] rounded-xl w-full sm:w-auto">
           {([
             { id: '7d', label: '7 jours' },
             { id: '30d', label: '30 jours' },
@@ -209,7 +261,7 @@ export function StatisticsPanel({
               key={w.id}
               type="button"
               onClick={() => setWindowMode(w.id)}
-              className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all whitespace-nowrap ${
+              className={`h-9 sm:h-auto px-2.5 sm:px-3 py-1 rounded-lg text-xs font-semibold transition-all whitespace-nowrap ${
                 windowMode === w.id
                   ? 'bg-white text-[#111827] shadow-xs'
                   : 'text-[#6B7280] hover:text-[#111827]'
@@ -222,48 +274,98 @@ export function StatisticsPanel({
       </div>
 
       {/* KPI summary */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-white border border-[#E5E7EB] rounded-2xl p-4">
-          <p className="text-[11px] font-medium text-[#6B7280]">Recettes encaissées</p>
-          <p className="font-display text-xl font-bold text-[#111827] tabular-nums mt-1">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+        <div className="bg-white border border-[#E5E7EB] rounded-2xl p-3 sm:p-4 min-w-0">
+          <p className="text-[11px] font-medium text-[#6B7280] truncate">Recettes encaissées</p>
+          <p className="font-mono sm:font-display text-sm sm:text-xl font-bold text-[#111827] tabular-nums mt-1 whitespace-nowrap truncate">
             {formatFCFA(totalRevenue)}
           </p>
-          <p className="text-[11px] text-[#6B7280] mt-0.5 tabular-nums">
+          <p className="text-[10px] sm:text-[11px] text-[#6B7280] mt-0.5 tabular-nums truncate">
             {scopedHistory.length} passage{scopedHistory.length > 1 ? 's' : ''}
           </p>
         </div>
-        <div className="bg-white border border-[#E5E7EB] rounded-2xl p-4">
-          <p className="text-[11px] font-medium text-[#6B7280]">Bénéfice net</p>
+        <div className="bg-white border border-[#E5E7EB] rounded-2xl p-3 sm:p-4 min-w-0">
+          <p className="text-[11px] font-medium text-[#6B7280] truncate">Bénéfice net</p>
           <p
-            className={`font-display text-xl font-bold tabular-nums mt-1 ${
+            className={`font-mono sm:font-display text-sm sm:text-xl font-bold tabular-nums mt-1 whitespace-nowrap truncate ${
               netProfit >= 0 ? 'text-[#059669]' : 'text-[#DC2626]'
             }`}
           >
             {formatFCFA(netProfit)}
           </p>
-          <p className="text-[11px] text-[#6B7280] mt-0.5 tabular-nums">
-            Dépenses : {formatFCFA(totalExpenses)}
+          <p className="text-[10px] sm:text-[11px] text-[#6B7280] mt-0.5 tabular-nums truncate">
+            Dép. : {formatFCFA(totalExpenses)}
           </p>
         </div>
-        <div className="bg-white border border-[#E5E7EB] rounded-2xl p-4">
-          <p className="text-[11px] font-medium text-[#6B7280]">Panier moyen</p>
-          <p className="font-display text-xl font-bold text-[#2563EB] tabular-nums mt-1">
+        <div className="bg-white border border-[#E5E7EB] rounded-2xl p-3 sm:p-4 min-w-0">
+          <p className="text-[11px] font-medium text-[#6B7280] truncate">Panier moyen</p>
+          <p className="font-mono sm:font-display text-sm sm:text-xl font-bold text-[#2563EB] tabular-nums mt-1 whitespace-nowrap truncate">
             {formatFCFA(avgTicket)}
           </p>
-          <p className="text-[11px] text-[#6B7280] mt-0.5 tabular-nums">
-            Taux occupation : {occupancyPct}%
+          <p className="text-[10px] sm:text-[11px] text-[#6B7280] mt-0.5 tabular-nums truncate">
+            Occupation : {occupancyPct}%
           </p>
         </div>
-        <div className="bg-white border border-[#E5E7EB] rounded-2xl p-4">
-          <p className="text-[11px] font-medium text-[#6B7280]">Heure de pointe</p>
-          <p className="font-display text-xl font-bold text-[#D97706] tabular-nums mt-1">
+        <div className="bg-white border border-[#E5E7EB] rounded-2xl p-3 sm:p-4 min-w-0">
+          <p className="text-[11px] font-medium text-[#6B7280] truncate">Heure de pointe</p>
+          <p className="font-mono sm:font-display text-sm sm:text-xl font-bold text-[#D97706] tabular-nums mt-1 whitespace-nowrap truncate">
             {peakHour ? peakHour.label : '—'}
           </p>
-          <p className="text-[11px] text-[#6B7280] mt-0.5 tabular-nums">
-            {peakHour ? `${peakHour.passages} arrivée${peakHour.passages > 1 ? 's' : ''}` : 'Pas encore de données'}
+          <p className="text-[10px] sm:text-[11px] text-[#6B7280] mt-0.5 tabular-nums truncate">
+            {peakHour ? `${peakHour.passages} arrivée${peakHour.passages > 1 ? 's' : ''}` : 'Aucune donnée'}
           </p>
         </div>
       </div>
+
+      {/* Per-service profitability comparison */}
+      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-display text-base font-semibold text-[#111827]">
+            Rentabilité par service
+          </h3>
+          <span className="text-[11px] font-medium text-[#6B7280] tabular-nums">
+            Marge globale :{' '}
+            <strong className={netProfit >= 0 ? 'text-[#059669]' : 'text-[#DC2626]'}>
+              {totalRevenue > 0 ? `${Math.round((netProfit / totalRevenue) * 100)}%` : '—'}
+            </strong>
+          </span>
+        </div>
+        {totalRevenue > 0 && (
+          <div className="h-2.5 w-full rounded-full bg-[#F1F5F9] overflow-hidden flex">
+            {serviceProfitability.map((s) =>
+              s.revenue > 0 ? (
+                <div
+                  key={s.id}
+                  className={`${s.color} h-full transition-all`}
+                  style={{ width: `${Math.max(2, s.sharePct)}%` }}
+                  title={`${s.label} : ${s.sharePct}%`}
+                />
+              ) : null
+            )}
+          </div>
+        )}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          {serviceProfitability.map((s) => (
+            <div
+              key={s.id}
+              className="rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] p-3 space-y-1"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className={`text-xs font-bold ${s.text}`}>{s.label}</span>
+                <span className="text-[11px] font-semibold text-[#6B7280] tabular-nums">
+                  {s.sharePct}%
+                </span>
+              </div>
+              <p className="font-mono text-base font-bold text-[#111827] tabular-nums">
+                {formatFCFA(s.revenue)}
+              </p>
+              <p className="text-[11px] text-[#6B7280] tabular-nums">
+                {s.count} vente{s.count > 1 ? 's' : ''} · moy. {formatFCFA(s.avgTicket)}
+              </p>
+            </div>
+          ))}
+        </div>
+      </section>
 
       {/* Charts grid */}
       <div className="grid lg:grid-cols-2 gap-4">
@@ -354,7 +456,7 @@ export function StatisticsPanel({
         <section className="bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-5 space-y-3">
           <h3 className="font-display text-base font-semibold text-[#111827] inline-flex items-center gap-2">
             <Award className="w-4 h-4 text-[#059669]" />
-            <span>Meilleures chambres</span>
+            <span>Meilleures unités &amp; services</span>
           </h3>
           {topRooms.length === 0 ? (
             <p className="text-xs text-[#6B7280] py-4 text-center">
